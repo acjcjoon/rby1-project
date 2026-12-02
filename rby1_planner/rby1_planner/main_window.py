@@ -821,7 +821,10 @@ class MainWindow(QMainWindow):
         command_layout.addWidget(QLabel("Side"), 1, 0)
         command_layout.addWidget(QLabel("Open"), 1, 1)
         command_layout.addWidget(QLabel("Close"), 1, 2)
+        command_layout.addWidget(QLabel("Opening % (release to move)"), 1, 3)
+        command_layout.setColumnStretch(3, 1)
         self.gripper_command_buttons = []
+        self.gripper_open_bars = {}
         for row, (side, label) in enumerate(
             (
                 ("both", "Both"),
@@ -856,6 +859,9 @@ class MainWindow(QMainWindow):
             command_layout.addWidget(QLabel(label), row, 0)
             command_layout.addWidget(open_button, row, 1)
             command_layout.addWidget(close_button, row, 2)
+            command_layout.addWidget(
+                self._build_gripper_open_bar(side), row, 3,
+            )
 
         self._update_gripper_speed_tooltip(1.5, 2.0, 4.0, 50.0)
 
@@ -865,7 +871,8 @@ class MainWindow(QMainWindow):
             "both grippers through their full stroke.\n"
             "Commands for either side or both sides are accepted while "
             "rby1_gripper_driver is ready and its measured state is fresh. "
-            "Values are normalized close ratios: 0.0=open, 1.0=closed."
+            "Values are normalized close ratios: 0.0=open, 1.0=closed. "
+            "Opening % bars: 100 %=open, 0 %=closed (sent as 1 - opening)."
         )
         note.setWordWrap(True)
 
@@ -875,6 +882,58 @@ class MainWindow(QMainWindow):
         root.addWidget(note)
         root.addStretch(1)
         return tab
+
+    def _build_gripper_open_bar(self, side: str) -> QWidget:
+        """Opening % bar for one side: 100 % = fully open, 0 % = closed.
+
+        Dragging only previews the value; the command is sent when the thumb
+        is released (arrow / page clicks send after a short pause), so one
+        drag is one gripper command.
+        """
+        bar = QScrollBar(orientation("Horizontal"))
+        bar.setObjectName(f"gripperOpenBar_{side}")
+        bar.setRange(0, 100)
+        bar.setSingleStep(5)
+        bar.setPageStep(10)
+        bar.setValue(100)
+        bar.setMinimumWidth(160)
+        bar.setToolTip(
+            "Gripper opening: 100 % = open, 0 % = closed. "
+            "Release the thumb to move (uses the Speed above)."
+        )
+        bar.setEnabled(False)
+        value_label = QLabel("100 %")
+        value_label.setMinimumWidth(48)
+        send_timer = QTimer(self)
+        send_timer.setSingleShot(True)
+        send_timer.setInterval(300)
+
+        def send() -> None:
+            send_timer.stop()
+            opening = bar.value() / 100.0
+            self.backend.set_gripper(
+                side,
+                round(1.0 - opening, 3),   # close ratio: 0.0 = open, 1.0 = closed
+                self.gripper_speed.value(),
+            )
+
+        def changed(value: int) -> None:
+            value_label.setText(f"{value} %")
+            if not bar.isSliderDown():
+                send_timer.start()   # arrow / page / wheel: send after a pause
+
+        send_timer.timeout.connect(send)
+        bar.valueChanged.connect(changed)
+        bar.sliderReleased.connect(send)
+
+        widget = QWidget()
+        layout = QHBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(bar, 1)
+        layout.addWidget(value_label)
+        self.gripper_open_bars[side] = bar
+        return widget
 
     def _confirm_gripper_power_off(self) -> None:
         yes = enum_value(QMessageBox, "StandardButton", "Yes")
@@ -2660,6 +2719,8 @@ class MainWindow(QMainWindow):
         )
         for side, button in self.gripper_command_buttons:
             button.setEnabled(gripper_available)
+        for bar in self.gripper_open_bars.values():
+            bar.setEnabled(gripper_available)
 
         control_manager_ready = False
         ready = snapshot.service_ready

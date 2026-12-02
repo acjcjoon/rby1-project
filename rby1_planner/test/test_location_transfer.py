@@ -48,8 +48,15 @@ def _at(station, arm, in_place):
     tag = task_commands._load_location_tag_id(station)
     task = Task('at')
     task.extend(task_source.align_base_to_tag(tag, arm=arm))
-    task.extend(in_place(tag, arm=arm))
-    task.extend(task_source.object_gripping_initial_pose())
+    config = task_commands._load_station(station)
+    gripper_open = config['place'].get('gripper_open')
+    # door_switch 장비(ZS)는 놓기도 집기와 같은 속도로 움직인다
+    motion = (
+        {'approach_motion': task_source.PICK_APPROACH_MOTION, 'lift_motion': task_source.PICK_LIFT_MOTION}
+        if config['kind'] == 'door_switch' else {}
+    )
+    task.extend(in_place(tag, arm=arm, gripper_open=gripper_open, **motion))
+    task.extend(task_source.object_gripping_initial_pose(station=station))  # 장비별 grip_pose
     return task.build()
 
 
@@ -157,8 +164,12 @@ def test_door_switch_place_sequence(settings_file):
     assert commands[1:1 + len(open_door)] == open_door
     assert commands[-len(close_door):] == close_door
     moves = [(round(c.x, 3), round(c.y, 3)) for c in commands if isinstance(c, MoveToStep)]
-    # work -> via -> place, place -> via -> work
-    assert moves == [(-0.75, 0.0), (0.0, 0.7), (0.0, -0.7), (0.75, 0.0)]
+    # 스위치 뒤 base -Y 0.25 m, work -> via -> place, place -> via -> work
+    (wx, wy), (vx, vy), (px, py) = (zs_points[p]['position'] for p in ('work', 'via', 'place'))
+    out = [(round(vx - wx, 3), round(vy - wy, 3)), (round(px - vx, 3), round(py - vy, 3))]
+    back = [(-x, -y) for x, y in reversed(out)]
+    # 마지막: 문 닫기 전 손 빼기 사이 base -x 0.15 m, -y 0.05 m
+    assert moves == [(0.0, -0.25), *out, *back, (-0.15, -0.05)]
     put_down = put_down_at('ZS', arm='left_arm').commands
     start = next(i for i in range(len(commands)) if commands[i:i + len(put_down)] == put_down)
     before, after = commands[start - 1], commands[start + len(put_down)]
@@ -207,7 +218,9 @@ def test_demo_goes_back_to_lh1_between_transfers(settings_file):
 def test_door_is_released_before_leaving_the_station(settings_file):
     commands = task_source.close_door('ZS').commands
     release, retreat = commands[-2:]
-    assert release.kind.value == 'gripper_open' and release.group == 'right'
+    # 문 열기 처음 접근과 같은 양 (70 % 열림 = 닫힘 비율 0.3) 만 열고 놓는다
+    assert release.kind.value == 'gripper_set' and release.group == 'right'
+    assert release.values == (task_source.DOOR_GRIPPER_PARTIAL_CLOSE_RATIO,)
     assert retreat.group == 'right_arm' and retreat.values[1] < 0.0
 
 

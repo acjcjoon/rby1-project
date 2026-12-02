@@ -1334,3 +1334,38 @@ def test_torso_linear_relative_resolves_from_the_torso_tcp():
     assert resolved.values == pytest.approx((0.0, 0.0, 1.15, 0.0, 0.0, 0.0))
     runner.tick()
     assert not runner.active
+
+
+def test_camera_z_only_moves_height_first_then_rest_from_same_observation():
+    node = FakeNode()
+    backend = FakeBackend()
+    backend.cartesian = {'right_arm': (0.4, -0.3, 0.9, 10.0, 20.0, 30.0)}
+    camera = FakeCamera()
+    camera.observation = _camera_observation(position=(0.6, 0.1, 1.2))
+    messages = []
+    runner = PlannerTaskRunner(
+        node, backend, cameras={'d435': camera}, on_status=messages.append,
+        clock=lambda: backend.now,
+    )
+    task = Task('z-first')
+    task.camera_linear_absolute(
+        'right_arm', 'tag_0', (1.0, 0.1, 0.2, 0.5), camera_source='d435', z_only=True,
+    )
+    task.camera_linear_absolute(
+        'right_arm', 'tag_0', (1.0, 0.1, 0.2, 0.5), camera_source='d435',
+        reuse_previous_observation=True,
+    )
+    runner.start(task.build())
+    for _ in range(10):
+        if not runner.active:
+            break
+        backend.now += 0.1          # 다음 카메라 스텝 전 '새 정지 상태' 대기를 넘긴다
+        runner.tick()
+
+    assert camera.marker_calls == 1                  # 태그는 한 번만 본다
+    first, second = backend.commands
+    # 1: z 만 목표 높이, x/y/회전은 지금 TCP 그대로
+    assert first.values == pytest.approx((0.4, -0.3, 1.2, 10.0, 20.0, 30.0))
+    # 2: 같은 관측으로 전체 목표 (x/y/회전 포함)
+    assert second.values[:3] == pytest.approx((0.6, 0.1, 1.2))
+    assert any('z-only' in message for message in messages)

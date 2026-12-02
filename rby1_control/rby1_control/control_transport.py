@@ -206,6 +206,15 @@ class ControlTransport:
                     'speed',
                 ),
             )
+        elif operation == 'set_gripper':
+            self.command_gripper_ratio(
+                self._finite_argument(arguments, 'ratio'),
+                str(arguments.get('side', 'both')),
+                speed=self._optional_positive_finite_argument(
+                    arguments,
+                    'speed',
+                ),
+            )
         elif operation == 'request_cartesian_snapshot':
             if not self.request_cartesian_snapshot(str(arguments.get('arm', ''))):
                 raise RuntimeError('Cartesian snapshot request could not start')

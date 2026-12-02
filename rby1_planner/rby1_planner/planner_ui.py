@@ -14,6 +14,7 @@ from .task_commands import (
     CameraLinearAbsolutePrintStep,
     CameraLinearAbsoluteStep,
     CameraMoveToTagStep,
+    DoorCloseArcStep,
     CommandKind,
     MoveToStep,
     RewindStep,
@@ -232,6 +233,24 @@ class PlannerScenarioPanel(ScenarioPanel):
                     f'{index}. move_to: x={command.x:.3f} m, '
                     f'y={command.y:.3f} m, yaw={command.yaw:.3f} rad; '
                     f'timeout={command.timeout_sec:.1f} s'
+                )
+                continue
+            if isinstance(command, DoorCloseArcStep):
+                lines.append(
+                    f'{index}. door_close_{command.stage}'
+                    + (
+                        ' (reuse previous observation)'
+                        if command.reuse_previous_observation
+                        else ''
+                    )
+                    + f': source={command.camera_source}; '
+                    f'object={command.object_id}; '
+                    f'open = {command.reference_open_deg:g} + (pitch - '
+                    f'{command.reference_pitch_deg:g}) / {command.pitch_sign:g}; '
+                    f'allowed [{command.min_close_deg:g}, '
+                    f'{command.max_close_deg:g}] deg; '
+                    f'r={command.radius_m:.3f} m; '
+                    f'closed TCP->hinge {command.closed_center_direction_deg:.1f} deg'
                 )
                 continue
             if isinstance(command, CameraMoveToTagStep):

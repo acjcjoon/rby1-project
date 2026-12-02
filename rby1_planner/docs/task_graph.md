@@ -62,7 +62,7 @@ flowchart LR
     move_hand_to_door_handle["move_hand_to_door_handle"]
     move_hand_to_tag["move_hand_to_tag"]
     door_open_stream["door_open_stream"]
-    door_close_stream["door_close_stream"]
+    grasp_and_close_door["grasp_and_close_door"]
     move_hand_from_door_to_switch["move_hand_from_door_to_switch"]
   end
   turn_and_move --> object_gripping_initial_pose
@@ -77,7 +77,7 @@ flowchart LR
   open_door_at_work --> open_door
   push_switch --> search_switch_pose
   close_door --> move_hand_to_door_handle
-  close_door --> door_close_stream
+  close_door --> grasp_and_close_door
   go_to --> turn_and_move
   align_at_station --> object_gripping_initial_pose
   align_at_station --> head_pitch_pose
@@ -117,7 +117,7 @@ flowchart LR
   classDef internal fill:#f3f4f6,stroke:#6b7280,stroke-dasharray:4 3,color:#111;
   classDef unused fill:#fee2e2,stroke:#dc2626,stroke-dasharray:4 3,color:#111;
   class object_gripping_initial_pose,search_pose,search_switch_pose,align_base_to_door,door_open_stream,open_door_at_work,align_at_station,pick_at_station,transfer_demo,lh1_to_lh2_demo,offline_map_creation,test0,test1,test2 registered;
-  class pose_before_base_movement,head_pitch_pose,turn_and_move,align_base_to_tag,move_hand_to_door_handle,move_hand_to_tag,door_close_stream,pick_up_object_in_place,put_down_object_in_place,open_door,push_switch,move_hand_from_door_to_switch,close_door,go_to,_pick_or_place,_door_switch_visit,place_at_station,transfer internal;
+  class pose_before_base_movement,head_pitch_pose,turn_and_move,align_base_to_tag,move_hand_to_door_handle,move_hand_to_tag,grasp_and_close_door,pick_up_object_in_place,put_down_object_in_place,open_door,push_switch,move_hand_from_door_to_switch,close_door,go_to,_pick_or_place,_door_switch_visit,place_at_station,transfer internal;
 ```
 
 포함 관계가 없는 단독 Task: `ready_pose`, `torso_align`, `door_handle_grasp_pose`, `impedance_demo_joint`, `impedance_demo_press`, `wave_both_arms`, `test_move_base`
@@ -152,7 +152,7 @@ flowchart TD
   move_hand_to_door_handle["move_hand_to_door_handle"]
   door_open_stream["door_open_stream"]
   search_switch_pose["search_switch_pose"]
-  door_close_stream["door_close_stream"]
+  grasp_and_close_door["grasp_and_close_door"]
   align_base_to_tag["align_base_to_tag"]
   move_hand_to_tag["move_hand_to_tag"]
   transfer_demo -->|"1: 'LH1_1', 'ZS' / 2"| transfer
@@ -186,7 +186,7 @@ flowchart TD
   open_door -->|"4: station"| door_open_stream
   push_switch -->|"1 / 2"| search_switch_pose
   close_door -->|"1: station, 'close'"| move_hand_to_door_handle
-  close_door -->|"2: station"| door_close_stream
+  close_door -->|"2: station"| grasp_and_close_door
   align_at_station -->|"1"| object_gripping_initial_pose
   align_at_station -->|"2: head_pitch"| head_pitch_pose
   align_at_station -->|"3"| align_base_to_tag
@@ -196,7 +196,7 @@ flowchart TD
   classDef internal fill:#f3f4f6,stroke:#6b7280,stroke-dasharray:4 3,color:#111;
   classDef unused fill:#fee2e2,stroke:#dc2626,stroke-dasharray:4 3,color:#111;
   class transfer_demo,object_gripping_initial_pose,pick_at_station,align_base_to_door,align_at_station,search_pose,door_open_stream,search_switch_pose registered;
-  class transfer,go_to,place_at_station,turn_and_move,_door_switch_visit,_pick_or_place,head_pitch_pose,open_door,move_hand_from_door_to_switch,push_switch,pose_before_base_movement,close_door,pick_up_object_in_place,put_down_object_in_place,move_hand_to_door_handle,door_close_stream,align_base_to_tag,move_hand_to_tag internal;
+  class transfer,go_to,place_at_station,turn_and_move,_door_switch_visit,_pick_or_place,head_pitch_pose,open_door,move_hand_from_door_to_switch,push_switch,pose_before_base_movement,close_door,pick_up_object_in_place,put_down_object_in_place,move_hand_to_door_handle,grasp_and_close_door,align_base_to_tag,move_hand_to_tag internal;
 ```
 
 ### lh1_to_lh2_demo
@@ -227,7 +227,7 @@ flowchart TD
   move_hand_to_door_handle["move_hand_to_door_handle"]
   door_open_stream["door_open_stream"]
   search_switch_pose["search_switch_pose"]
-  door_close_stream["door_close_stream"]
+  grasp_and_close_door["grasp_and_close_door"]
   align_base_to_tag["align_base_to_tag"]
   move_hand_to_tag["move_hand_to_tag"]
   lh1_to_lh2_demo -->|"1: 'LH1_1', 'LH1_2'"| transfer
@@ -261,7 +261,7 @@ flowchart TD
   open_door -->|"4: station"| door_open_stream
   push_switch -->|"1 / 2"| search_switch_pose
   close_door -->|"1: station, 'close'"| move_hand_to_door_handle
-  close_door -->|"2: station"| door_close_stream
+  close_door -->|"2: station"| grasp_and_close_door
   align_at_station -->|"1"| object_gripping_initial_pose
   align_at_station -->|"2: head_pitch"| head_pitch_pose
   align_at_station -->|"3"| align_base_to_tag
@@ -271,7 +271,7 @@ flowchart TD
   classDef internal fill:#f3f4f6,stroke:#6b7280,stroke-dasharray:4 3,color:#111;
   classDef unused fill:#fee2e2,stroke:#dc2626,stroke-dasharray:4 3,color:#111;
   class lh1_to_lh2_demo,object_gripping_initial_pose,pick_at_station,align_base_to_door,align_at_station,search_pose,door_open_stream,search_switch_pose registered;
-  class transfer,go_to,place_at_station,turn_and_move,_door_switch_visit,_pick_or_place,head_pitch_pose,open_door,move_hand_from_door_to_switch,push_switch,pose_before_base_movement,close_door,pick_up_object_in_place,put_down_object_in_place,move_hand_to_door_handle,door_close_stream,align_base_to_tag,move_hand_to_tag internal;
+  class transfer,go_to,place_at_station,turn_and_move,_door_switch_visit,_pick_or_place,head_pitch_pose,open_door,move_hand_from_door_to_switch,push_switch,pose_before_base_movement,close_door,pick_up_object_in_place,put_down_object_in_place,move_hand_to_door_handle,grasp_and_close_door,align_base_to_tag,move_hand_to_tag internal;
 ```
 
 ### open_door_at_work
@@ -303,56 +303,56 @@ flowchart TD
 
 | UI 이름 | 함수 | 레벨 | 직접 포함하는 Task |
 |---|---|---|---|
-| `ready_pose` | [`ready_pose`](../rby1_planner/task.py#L90) | L0 | - |
-| `object_gripping_initial_pose` | [`object_gripping_initial_pose`](../rby1_planner/task.py#L133) | L0 | - |
-| `object_gripping_initial_pose(front)` | [`object_gripping_initial_pose`](../rby1_planner/task.py#L133) | L0 | - |
-| `object_gripping_initial_pose(left)` | [`object_gripping_initial_pose`](../rby1_planner/task.py#L133) | L0 | - |
-| `object_gripping_initial_pose(right)` | [`object_gripping_initial_pose`](../rby1_planner/task.py#L133) | L0 | - |
-| `search_pose` | [`search_pose`](../rby1_planner/task.py#L191) | L0 | - |
-| `search_switch_pose` | [`search_switch_pose`](../rby1_planner/task.py#L200) | L0 | - |
-| `door_handle_grasp_pose` | [`door_handle_grasp_pose`](../rby1_planner/task.py#L181) | L0 | - |
-| `align_base_to_door(open)` | [`align_base_to_door`](../rby1_planner/task.py#L259) | L0 | - |
-| `align_base_to_door(close)` | [`align_base_to_door`](../rby1_planner/task.py#L259) | L0 | - |
-| `open_door(ZS)` | [`open_door_at_work`](../rby1_planner/task.py#L506) | L2 | `head_pitch_pose`, `open_door` |
-| `door_open_stream` | [`door_open_stream`](../rby1_planner/task.py#L385) | L0 | - |
-| `align_at_station(LH1_1)` | [`align_at_station`](../rby1_planner/task.py#L608) | L1 | `object_gripping_initial_pose`, `head_pitch_pose`, `align_base_to_tag` |
-| `align_at_station(LH2)` | [`align_at_station`](../rby1_planner/task.py#L608) | L1 | `object_gripping_initial_pose`, `head_pitch_pose`, `align_base_to_tag` |
-| `align_at_station(ZS)` | [`align_at_station`](../rby1_planner/task.py#L608) | L1 | `object_gripping_initial_pose`, `head_pitch_pose`, `align_base_to_tag` |
-| `pick_at_station(ZS)` | [`pick_at_station`](../rby1_planner/task.py#L700) | L4 | `_door_switch_visit`, `_pick_or_place` |
-| `transfer_demo(LH1_1->ZS, LH1_2->LH2)` | [`transfer_demo`](../rby1_planner/task.py#L736) | L6 | `transfer` |
-| `lh1_to_lh2_demo(LH1_1->LH1_2)` | [`lh1_to_lh2_demo`](../rby1_planner/task.py#L743) | L6 | `transfer` |
-| `impedance_demo_press` | [`impedance_demo_press`](../rby1_planner/task.py#L770) | L0 | - |
-| `impedance_demo_joint` | [`impedance_demo_joint`](../rby1_planner/task.py#L749) | L0 | - |
-| `wave_both_arms` | [`wave_both_arms`](../rby1_planner/task.py#L788) | L0 | - |
-| `offline_map_creation` | [`offline_map_creation`](../rby1_planner/task.py#L836) | L1 | `head_pitch_pose` |
-| `test0` | [`test0`](../rby1_planner/task.py#L854) | L2 | `object_gripping_initial_pose`, `align_base_to_tag`, `pick_up_object_in_place` |
-| `test1` | [`test1`](../rby1_planner/task.py#L864) | L2 | `object_gripping_initial_pose`, `pick_up_object_in_place`, `put_down_object_in_place` |
-| `test2` | [`test2`](../rby1_planner/task.py#L885) | L6 | `transfer` |
-| `test_move_base` | [`test_move_base`](../rby1_planner/task.py#L893) | L0 | - |
+| `ready_pose` | [`ready_pose`](../rby1_planner/task.py#L91) | L0 | - |
+| `object_gripping_initial_pose` | [`object_gripping_initial_pose`](../rby1_planner/task.py#L134) | L0 | - |
+| `object_gripping_initial_pose(front)` | [`object_gripping_initial_pose`](../rby1_planner/task.py#L134) | L0 | - |
+| `object_gripping_initial_pose(left)` | [`object_gripping_initial_pose`](../rby1_planner/task.py#L134) | L0 | - |
+| `object_gripping_initial_pose(right)` | [`object_gripping_initial_pose`](../rby1_planner/task.py#L134) | L0 | - |
+| `search_pose` | [`search_pose`](../rby1_planner/task.py#L192) | L0 | - |
+| `search_switch_pose` | [`search_switch_pose`](../rby1_planner/task.py#L202) | L0 | - |
+| `door_handle_grasp_pose` | [`door_handle_grasp_pose`](../rby1_planner/task.py#L182) | L0 | - |
+| `align_base_to_door(open)` | [`align_base_to_door`](../rby1_planner/task.py#L262) | L0 | - |
+| `align_base_to_door(close)` | [`align_base_to_door`](../rby1_planner/task.py#L262) | L0 | - |
+| `open_door(ZS)` | [`open_door_at_work`](../rby1_planner/task.py#L524) | L2 | `head_pitch_pose`, `open_door` |
+| `door_open_stream` | [`door_open_stream`](../rby1_planner/task.py#L402) | L0 | - |
+| `align_at_station(LH1_1)` | [`align_at_station`](../rby1_planner/task.py#L626) | L1 | `object_gripping_initial_pose`, `head_pitch_pose`, `align_base_to_tag` |
+| `align_at_station(LH2)` | [`align_at_station`](../rby1_planner/task.py#L626) | L1 | `object_gripping_initial_pose`, `head_pitch_pose`, `align_base_to_tag` |
+| `align_at_station(ZS)` | [`align_at_station`](../rby1_planner/task.py#L626) | L1 | `object_gripping_initial_pose`, `head_pitch_pose`, `align_base_to_tag` |
+| `pick_at_station(ZS)` | [`pick_at_station`](../rby1_planner/task.py#L718) | L4 | `_door_switch_visit`, `_pick_or_place` |
+| `transfer_demo(LH1_1->ZS, LH1_2->LH2)` | [`transfer_demo`](../rby1_planner/task.py#L754) | L6 | `transfer` |
+| `lh1_to_lh2_demo(LH1_1->LH1_2)` | [`lh1_to_lh2_demo`](../rby1_planner/task.py#L761) | L6 | `transfer` |
+| `impedance_demo_press` | [`impedance_demo_press`](../rby1_planner/task.py#L788) | L0 | - |
+| `impedance_demo_joint` | [`impedance_demo_joint`](../rby1_planner/task.py#L767) | L0 | - |
+| `wave_both_arms` | [`wave_both_arms`](../rby1_planner/task.py#L806) | L0 | - |
+| `offline_map_creation` | [`offline_map_creation`](../rby1_planner/task.py#L854) | L1 | `head_pitch_pose` |
+| `test0` | [`test0`](../rby1_planner/task.py#L872) | L2 | `object_gripping_initial_pose`, `align_base_to_tag`, `pick_up_object_in_place` |
+| `test1` | [`test1`](../rby1_planner/task.py#L882) | L2 | `object_gripping_initial_pose`, `pick_up_object_in_place`, `put_down_object_in_place` |
+| `test2` | [`test2`](../rby1_planner/task.py#L908) | L6 | `transfer` |
+| `test_move_base` | [`test_move_base`](../rby1_planner/task.py#L916) | L0 | - |
 
 ## 등록 안 된 Task 함수
 
 | 함수 | 레벨 | 사용처 |
 |---|---|---|
-| [`pose_before_base_movement`](../rby1_planner/task.py#L162) | L0 | `_door_switch_visit` |
-| [`head_pitch_pose`](../rby1_planner/task.py#L212) | L0 | `turn_and_move`, `open_door_at_work`, `align_at_station`, `_door_switch_visit`, `offline_map_creation` |
-| [`turn_and_move`](../rby1_planner/task.py#L226) | L1 | `go_to`, `_door_switch_visit` |
-| [`align_base_to_tag`](../rby1_planner/task.py#L280) | L0 | `align_at_station`, `test0` |
-| [`move_hand_to_door_handle`](../rby1_planner/task.py#L308) | L0 | `open_door`, `close_door` |
-| [`move_hand_to_tag`](../rby1_planner/task.py#L333) | L0 | `pick_up_object_in_place`, `put_down_object_in_place` |
-| [`door_close_stream`](../rby1_planner/task.py#L412) | L0 | `close_door` |
-| [`pick_up_object_in_place`](../rby1_planner/task.py#L448) | L1 | `_pick_or_place`, `test0`, `test1` |
-| [`put_down_object_in_place`](../rby1_planner/task.py#L472) | L1 | `_pick_or_place`, `test1` |
-| [`open_door`](../rby1_planner/task.py#L495) | L1 | `open_door_at_work`, `_door_switch_visit` |
-| [`push_switch`](../rby1_planner/task.py#L517) | L1 | `_door_switch_visit` |
-| [`move_hand_from_door_to_switch`](../rby1_planner/task.py#L553) | L0 | `_door_switch_visit` |
-| [`close_door`](../rby1_planner/task.py#L568) | L1 | `_door_switch_visit` |
-| [`go_to`](../rby1_planner/task.py#L601) | L2 | `transfer` |
-| [`_pick_or_place`](../rby1_planner/task.py#L630) | L2 | `_door_switch_visit`, `pick_at_station`, `place_at_station` |
-| [`_door_switch_visit`](../rby1_planner/task.py#L646) | L3 | `pick_at_station`, `place_at_station` |
-| [`place_at_station`](../rby1_planner/task.py#L706) | L4 | `transfer` |
-| [`transfer`](../rby1_planner/task.py#L715) | L5 | `transfer_demo`, `lh1_to_lh2_demo`, `test2` |
-| [`torso_align`](../rby1_planner/task.py#L115) | L0 | **없음** |
+| [`pose_before_base_movement`](../rby1_planner/task.py#L163) | L0 | `_door_switch_visit` |
+| [`head_pitch_pose`](../rby1_planner/task.py#L215) | L0 | `turn_and_move`, `open_door_at_work`, `align_at_station`, `_door_switch_visit`, `offline_map_creation` |
+| [`turn_and_move`](../rby1_planner/task.py#L229) | L1 | `go_to`, `_door_switch_visit` |
+| [`align_base_to_tag`](../rby1_planner/task.py#L283) | L0 | `align_at_station`, `test0` |
+| [`move_hand_to_door_handle`](../rby1_planner/task.py#L322) | L0 | `open_door`, `close_door` |
+| [`move_hand_to_tag`](../rby1_planner/task.py#L350) | L0 | `pick_up_object_in_place`, `put_down_object_in_place` |
+| [`grasp_and_close_door`](../rby1_planner/task.py#L429) | L0 | `close_door` |
+| [`pick_up_object_in_place`](../rby1_planner/task.py#L465) | L1 | `_pick_or_place`, `test0`, `test1` |
+| [`put_down_object_in_place`](../rby1_planner/task.py#L489) | L1 | `_pick_or_place`, `test1` |
+| [`open_door`](../rby1_planner/task.py#L512) | L1 | `open_door_at_work`, `_door_switch_visit` |
+| [`push_switch`](../rby1_planner/task.py#L535) | L1 | `_door_switch_visit` |
+| [`move_hand_from_door_to_switch`](../rby1_planner/task.py#L571) | L0 | `_door_switch_visit` |
+| [`close_door`](../rby1_planner/task.py#L586) | L1 | `_door_switch_visit` |
+| [`go_to`](../rby1_planner/task.py#L619) | L2 | `transfer` |
+| [`_pick_or_place`](../rby1_planner/task.py#L648) | L2 | `_door_switch_visit`, `pick_at_station`, `place_at_station` |
+| [`_door_switch_visit`](../rby1_planner/task.py#L664) | L3 | `pick_at_station`, `place_at_station` |
+| [`place_at_station`](../rby1_planner/task.py#L724) | L4 | `transfer` |
+| [`transfer`](../rby1_planner/task.py#L733) | L5 | `transfer_demo`, `lh1_to_lh2_demo`, `test2` |
+| [`torso_align`](../rby1_planner/task.py#L116) | L0 | **없음** |
 
 ## 실행 순서 (조합 Task 펼침)
 
@@ -373,7 +373,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
     - **_door_switch_visit**`(station, 'pick')` _(조건부)_
       - **head_pitch_pose**`(work_pitch)`
       - **open_door**`(station)`
-        - `open_gripper('right')`
+        - `set_gripper('right', 0.3)`
         - **search_pose**`()`
         - **align_base_to_door**`(station, 'open')`
         - **move_hand_to_door_handle**`(station, 'open')`
@@ -415,7 +415,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
         - `open_gripper(SWITCH_DOOR_GRIPPER)`
         - **move_hand_to_door_handle**`(station, 'close')`
         - `close_gripper(SWITCH_DOOR_GRIPPER)`
-        - **door_close_stream**`(station)`
+        - **grasp_and_close_door**`(station)`
         - `open_gripper(SWITCH_DOOR_GRIPPER)`
         - `linear_relative(SWITCH_DOOR_ARM, _wall_move(station, (0.0, 0.0,…)`
     - **_pick_or_place**`(station, 'pick')` ↑ 위에서 펼침
@@ -441,7 +441,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
     - **_door_switch_visit**`(station, 'pick')` _(조건부)_
       - **head_pitch_pose**`(work_pitch)`
       - **open_door**`(station)`
-        - `open_gripper('right')`
+        - `set_gripper('right', 0.3)`
         - **search_pose**`()`
         - **align_base_to_door**`(station, 'open')`
         - **move_hand_to_door_handle**`(station, 'open')`
@@ -483,7 +483,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
         - `open_gripper(SWITCH_DOOR_GRIPPER)`
         - **move_hand_to_door_handle**`(station, 'close')`
         - `close_gripper(SWITCH_DOOR_GRIPPER)`
-        - **door_close_stream**`(station)`
+        - **grasp_and_close_door**`(station)`
         - `open_gripper(SWITCH_DOOR_GRIPPER)`
         - `linear_relative(SWITCH_DOOR_ARM, _wall_move(station, (0.0, 0.0,…)`
     - **_pick_or_place**`(station, 'pick')` ↑ 위에서 펼침
@@ -508,7 +508,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
     - **_door_switch_visit**`(station, 'pick')` _(조건부)_
       - **head_pitch_pose**`(work_pitch)`
       - **open_door**`(station)`
-        - `open_gripper('right')`
+        - `set_gripper('right', 0.3)`
         - **search_pose**`()`
         - **align_base_to_door**`(station, 'open')`
         - **move_hand_to_door_handle**`(station, 'open')`
@@ -550,7 +550,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
         - `open_gripper(SWITCH_DOOR_GRIPPER)`
         - **move_hand_to_door_handle**`(station, 'close')`
         - `close_gripper(SWITCH_DOOR_GRIPPER)`
-        - **door_close_stream**`(station)`
+        - **grasp_and_close_door**`(station)`
         - `open_gripper(SWITCH_DOOR_GRIPPER)`
         - `linear_relative(SWITCH_DOOR_ARM, _wall_move(station, (0.0, 0.0,…)`
     - **_pick_or_place**`(station, 'pick')` ↑ 위에서 펼침
@@ -568,7 +568,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
 - **_door_switch_visit**`(station, 'pick')` _(조건부)_
   - **head_pitch_pose**`(work_pitch)`
   - **open_door**`(station)`
-    - `open_gripper('right')`
+    - `set_gripper('right', 0.3)`
     - **search_pose**`()`
     - **align_base_to_door**`(station, 'open')`
     - **move_hand_to_door_handle**`(station, 'open')`
@@ -613,7 +613,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
     - `open_gripper(SWITCH_DOOR_GRIPPER)`
     - **move_hand_to_door_handle**`(station, 'close')`
     - `close_gripper(SWITCH_DOOR_GRIPPER)`
-    - **door_close_stream**`(station)`
+    - **grasp_and_close_door**`(station)`
     - `open_gripper(SWITCH_DOOR_GRIPPER)`
     - `linear_relative(SWITCH_DOOR_ARM, _wall_move(station, (0.0, 0.0,…)`
 - **_pick_or_place**`(station, 'pick')` ↑ 위에서 펼침
@@ -625,7 +625,7 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
 
 - **head_pitch_pose**`(_load_point_head_pitch(f'{station}.work'))`
 - **open_door**`(station)`
-  - `open_gripper('right')`
+  - `set_gripper('right', 0.3)`
   - **search_pose**`()`
   - **align_base_to_door**`(station, 'open')`
   - **move_hand_to_door_handle**`(station, 'open')`
@@ -649,22 +649,22 @@ _(조건부)_ / _(반복)_ 은 if / for 안의 단계, ↑ 는 같은 트리에�
 </details>
 
 <details>
-<summary><b>test1</b> (L2) — 허리 왼쪽 고정. 왼팔: tag_1 잡기 -> 왼쪽(-x) 15 cm -> tag_2 놓기/다시 잡기 -> 오른쪽(+x) 15 cm -> tag_1 놓기, 10회 반복.</summary>
+<summary><b>test1</b> (L2) — 허리 왼쪽 고정. 왼팔: LH1_1 태그 잡기 -> 왼쪽(-x) 15 cm -> LH1_2 태그 놓기/다시 잡기 -> 오른쪽(+x) 15 cm -> LH1_1 태그 놓기, 10회 반복.</summary>
 
 - **object_gripping_initial_pose**`('left')`
-- **pick_up_object_in_place**`('tag_1', arm='left_arm')`
+- **pick_up_object_in_place**`(tag_a, arm='left_arm')`
   - `open_gripper(gripper)`
   - **move_hand_to_tag**`(object_id, approach_offset, contact_offset, app…)`
   - `close_gripper(gripper)`
   - `linear_relative(arm, (0.0, 0.0, lift_m, 0.0, 0.0, 0.0), lift_mo…)`
 - `linear_relative('left_arm', (-0.25, 0.0, 0.0, 0.0, 0.0, 0.0), s…)`
-- **put_down_object_in_place**`('tag_2', arm='left_arm')`
+- **put_down_object_in_place**`(tag_b, arm='left_arm')`
   - **move_hand_to_tag**`(object_id, approach_offset, contact_offset, app…)`
   - `open_gripper(gripper)`
   - `linear_relative(arm, (0.0, 0.0, lift_m, 0.0, 0.0, 0.0), lift_mo…)`
-- **pick_up_object_in_place**`('tag_2', arm='left_arm')` ↑ 위에서 펼침
+- **pick_up_object_in_place**`(tag_b, arm='left_arm')` ↑ 위에서 펼침
 - `linear_relative('left_arm', (0.15, 0.0, 0.0, 0.0, 0.0, 0.0), sh…)`
-- **put_down_object_in_place**`('tag_1', arm='left_arm')` ↑ 위에서 펼침
+- **put_down_object_in_place**`(tag_a, arm='left_arm')` ↑ 위에서 펼침
 - `rewind(runs)`
 
 </details>

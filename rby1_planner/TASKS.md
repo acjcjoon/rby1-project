@@ -94,10 +94,10 @@ plain 장비(LH1, LH2)는 태그로 base 정렬 후 집기/놓기만 한다.
 | `move_hand_to_tag(tag, approach, contact, motion, arm=...)` | 손목 카메라로 태그를 보고 TCP 를 접근 → 접촉 지점으로 이동 (태그별 YAML 보정 포함, yaw 만 따름). `move_hand_to_door_handle` 의 태그 버전 |
 | `pick_up_object_in_place` / `put_down_object_in_place` | base 이동 없이 현재 자세에서 손목 카메라로 파지/배치 + 7.5 cm 상승 |
 | `open_door(st)` | 그리퍼 열기 → `search_pose` → `align_base_to_door(open)` → 손잡이로 손 이동 → 잡기 → `door_open_stream` |
-| `close_door(st)` | (스위치를 누른 뒤) 닫기 손잡이 쪽으로 손 이동 → 잡기 → `door_close_stream`. base 는 `align_base_to_door(close)` 로 맞춰져 있어야 한다 |
+| `close_door(st)` | (스위치를 누른 뒤) 닫기 손잡이 쪽으로 손 이동 → `grasp_and_close_door` (손잡이 접근 때 본 close 태그로 개방각 측정·검사 → 잡기 → 바로 닫기) → 놓고 손 빼기. base 는 `align_base_to_door(close)` 로 맞춰져 있어야 한다 |
 | `push_switch(st)` | `search_switch_pose` → 그리퍼 닫기 → D405 로 스위치 태그 접근 → base 좌표 직선 누름/후퇴 → `search_switch_pose` |
 | `move_hand_to_door_handle(st, open/close)` | d435 로 문 태그를 보고 오른손 TCP 를 `ee_offset_tag` (태그 축) 위치로 이동 |
-| `door_open_stream` / `door_close_stream` | 오른손 원호 스트림으로 문 열기/닫기 (경첩 기하 `work.door.hinge_to_handle_wall` (벽 좌표), `swing_deg`) |
+| `door_open_stream` / `grasp_and_close_door` | 오른손 원호 스트림으로 문 열기/닫기 (경첩 기하 `work.door.open_arc_radius_m` / `close_arc_radius_m`, `arc_start_angle_deg` (0 = 벽과 평행, + = 로봇 쪽), `swing_deg`). 닫기는 손잡이 접근 때 본 close 태그 pitch 로 개방각 θ 를 계산해 (`work.door.close.angle_from_tag`) θ 가 범위 안일 때만 잡고 θ 만큼 닫는다 (범위 밖이면 잡기 전에 멈춤). `door_close_arc_check` = 계산만 로그 |
 | `move_hand_from_door_to_switch` | 문을 연 뒤 손잡이를 놓고 오른손을 스위치 쪽으로 옮긴다 |
 | `pose_before_base_movement` | ZS 복귀 시 work 로 들어가기 전 자세 |
 

@@ -30,6 +30,7 @@ from .task_commands import (
     CameraLinearAbsoluteStep,
     CameraMoveToTagStep,
     CommandKind,
+    DoorCloseArcStep,
     DynamicTaskDefinition,
     MoveToStep,
     RewindStep,
@@ -159,6 +160,8 @@ class PlannerTaskRunner:
         self._last_camera_selected_yaw: Optional[float] = None
         self._last_camera_yaw_symmetry_deg: Optional[float] = None
         self._pending_camera_navigation_goal = None
+        self._pending_door_close_path = None
+        self._door_close_measurement = None
         self._run_number = 0
         # Gripper command started by a BackgroundGripperStep and still running
         # while later steps execute.
@@ -213,6 +216,8 @@ class PlannerTaskRunner:
         self._last_camera_selected_yaw = None
         self._last_camera_yaw_symmetry_deg = None
         self._pending_camera_navigation_goal = None
+        self._pending_door_close_path = None
+        self._door_close_measurement = None
         self._run_number = 1
         self._background_command_id = None
         self._background_deadline = 0.0
@@ -382,6 +387,11 @@ class PlannerTaskRunner:
 
             if isinstance(command, CameraMoveToTagStep):
                 self._tick_camera_move_to_tag(command, state, now)
+                return
+
+            if isinstance(command, DoorCloseArcStep):
+                # Manages the stream itself: OFF while observing, ON for the path.
+                self._tick_door_close_arc(command, state, now)
                 return
 
             if isinstance(command, VslamStep):
@@ -566,6 +576,8 @@ class PlannerTaskRunner:
         else:
             resolved = command.resolve_observation(observation)
         resolved = self._apply_camera_yaw_symmetry(command, resolved, state)
+        if command.z_only:
+            resolved = self._keep_current_except_z(command, resolved, state)
         self._camera_marker_ns = None
         self._camera_deadline = None
 
@@ -588,6 +600,32 @@ class PlannerTaskRunner:
             f'{command.object_id!r}'
             + self._impedance_status_suffix(command, resolved)
         )
+
+    def _keep_current_except_z(
+        self,
+        command: CameraLinearAbsoluteStep,
+        resolved: TaskCommand,
+        state: TaskBackendState,
+    ) -> TaskCommand:
+        """z_only: 목표의 base z 만 쓰고 x/y/회전은 지금 TCP 값으로 둔다."""
+
+        current = self._fresh_values(
+            state.cartesian.get(command.group),
+            state.cartesian_updated_at.get(command.group),
+            state.captured_at,
+            6,
+        )
+        if current is None:
+            raise RuntimeError(
+                f'fresh {command.group} Cartesian state is required for a '
+                'z-only camera move'
+            )
+        values = (current[0], current[1], float(resolved.values[2]), *current[3:6])
+        self.on_status(
+            f'Camera z-only move {command.group}: z {current[2]:.4f} -> '
+            f'{values[2]:.4f} m (x, y, rotation kept)'
+        )
+        return replace(resolved, values=values)
 
     def _tick_camera_move_to_tag(
         self,
@@ -734,6 +772,113 @@ class PlannerTaskRunner:
             f'camera_move_to_tag x={move_x:.3f} m, y={move_y:.3f} m, '
             f'yaw={yaw:.3f} rad'
         )
+
+    def _tick_door_close_arc(
+        self,
+        command: DoorCloseArcStep,
+        state: TaskBackendState,
+        now: float,
+    ) -> None:
+        """measure: close 태그 관측으로 개방각 계산·검사 (움직임 없음). close: 그 값으로 원호 전송."""
+
+        if command.stage == 'measure':
+            self._tick_door_close_measure(command, state, now)
+            return
+
+        if self._pending_door_close_path is None:
+            measurement = self._door_close_measurement
+            if measurement is None or measurement[0] != command.object_id:
+                raise RuntimeError(
+                    f'door close for {command.object_id!r} requires a '
+                    'preceding door close measure step in this Task'
+                )
+            self._door_close_measurement = None   # 한 번의 측정 = 한 번의 닫기
+            self._pending_door_close_path = (
+                command.path_command(measurement[1]),
+                measurement[1],
+            )
+        if state.stream_enabled is not True:
+            self._request_stream_transition(True, now)
+            return
+        relative, open_deg = self._pending_door_close_path
+        self._pending_door_close_path = None
+        # 다른 stream 경로와 같이: 상대 경유점 -> 지금 측정한 TCP 기준 절대 경로 (backend 는 절대만 받는다)
+        resolved = self._resolve(relative, state)
+        self._command_id = self.backend.start_task_command(resolved)
+        self._active_command = resolved
+        self._command_deadline = now + self._command_timeout_seconds(
+            resolved,
+            state,
+        )
+        self.on_status(
+            f'Task step {self._index + 1}/{len(self._task.commands)}: '
+            f'door_close_arc {command.sweep_deg(open_deg):.2f} deg '
+            f'({len(resolved.waypoints)} waypoints, '
+            f'{float(resolved.minimum_time):.2f} s, stream)'
+        )
+
+    def _tick_door_close_measure(
+        self,
+        command: DoorCloseArcStep,
+        state: TaskBackendState,
+        now: float,
+    ) -> None:
+        if command.reuse_previous_observation:
+            if (
+                self._last_camera_observation is None
+                or self._last_camera_source != command.camera_source
+                or self._last_camera_object_id != command.object_id
+            ):
+                raise RuntimeError(
+                    f'door close measure needs an earlier '
+                    f'[{command.camera_source}] {command.object_id!r} '
+                    'observation in this Task'
+                )
+            observation = self._last_camera_observation
+            source_text = 'reused hand-approach observation'
+        else:
+            if state.stream_enabled is not False:
+                self._request_stream_transition(False, now)
+                return
+            camera = self._camera_for(command.camera_source)
+            observation = self._collect_camera_observation(
+                command,
+                camera,
+                'door_close_measure',
+                now,
+            )
+            if observation is None:
+                return
+            self._camera_marker_ns = None
+            self._camera_deadline = None
+            self._camera_observations = []
+            source_text = 'new observation'
+
+        self._door_close_measurement = None
+        try:
+            pitch, tilt = command.tag_pitch_and_tilt_deg(observation)
+            self.on_status(
+                f'Door close [{command.camera_source}] {command.object_id!r} '
+                f'({source_text}): tag pitch (wall axes)={pitch:.2f} deg, '
+                f'tilt={tilt:.2f} deg -> door open '
+                f'{command.open_angle_deg(pitch):.2f} deg '
+                f'(allowed [{command.min_close_deg:g}, '
+                f'{command.max_close_deg:g}])'
+            )
+            open_deg, _, _ = command.measure(observation)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        path = command.path_command(open_deg)
+        self.on_status(
+            f'Door close arc planned: sweep {command.sweep_deg(open_deg):.2f} deg CCW '
+            f'(open {open_deg:.2f} - offset {command.close_offset_deg:g}), '
+            f'TCP->hinge {command.center_direction_deg(open_deg):.2f} deg '
+            f'(closed {command.closed_center_direction_deg:.2f} deg), '
+            f'r={command.radius_m:.3f} m, {len(path.waypoints)} waypoints, '
+            f'{float(path.minimum_time):.2f} s'
+        )
+        self._door_close_measurement = (command.object_id, open_deg)
+        self._complete_step()
 
     def _collect_camera_observation(
         self,
@@ -1064,9 +1209,15 @@ class PlannerTaskRunner:
         return (
             self._task is not None
             and self._index < len(self._task.commands)
-            and isinstance(
-                self._task.commands[self._index],
-                (CameraLinearAbsoluteStep, CameraMoveToTagStep),
+            and (
+                isinstance(
+                    self._task.commands[self._index],
+                    (CameraLinearAbsoluteStep, CameraMoveToTagStep),
+                )
+                or (
+                    isinstance(self._task.commands[self._index], DoorCloseArcStep)
+                    and self._task.commands[self._index].observes_camera
+                )
             )
         )
 
@@ -1095,6 +1246,8 @@ class PlannerTaskRunner:
 
         if isinstance(command, CameraMoveToTagStep):
             return command.camera_source
+        if isinstance(command, DoorCloseArcStep):
+            return command.camera_source if command.observes_camera else None
         if isinstance(command, CameraLinearAbsoluteStep):
             # A reused observation was measured by the preceding step.
             if command.reuse_previous_observation:
@@ -1440,6 +1593,8 @@ class PlannerTaskRunner:
         self._last_camera_selected_yaw = None
         self._last_camera_yaw_symmetry_deg = None
         self._pending_camera_navigation_goal = None
+        self._pending_door_close_path = None
+        self._door_close_measurement = None
         total = 'infinite' if repeat_count is None else str(repeat_count)
         self.on_status(
             f'Task rewind: {self._task.name} '
@@ -1459,6 +1614,7 @@ class PlannerTaskRunner:
         self._camera_idle_after_state_at = None
         self._camera_idle_deadline = None
         self._pending_camera_navigation_goal = None
+        self._pending_door_close_path = None
         self._index += 1
         if task is not None:
             total = len(task.commands)
@@ -1482,6 +1638,8 @@ class PlannerTaskRunner:
             return kind.value
         if isinstance(command, CameraMoveToTagStep):
             return 'align_to_tag'
+        if isinstance(command, DoorCloseArcStep):
+            return f'door_close_{command.stage}'
         if isinstance(command, CameraFrameLinearAbsoluteStep):
             return 'camera_frame_linear_absolute'
         if isinstance(command, CameraLinearAbsolutePrintStep):
@@ -1564,6 +1722,8 @@ class PlannerTaskRunner:
         self._last_camera_selected_yaw = None
         self._last_camera_yaw_symmetry_deg = None
         self._pending_camera_navigation_goal = None
+        self._pending_door_close_path = None
+        self._door_close_measurement = None
         self._run_number = 0
         self._background_command_id = None
         self._background_deadline = 0.0

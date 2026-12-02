@@ -4504,6 +4504,36 @@ class RBY1ControlNode(Node):
         )
         return target
 
+    def command_gripper_ratio(
+        self,
+        ratio: float,
+        side: str = 'both',
+        *,
+        speed: Optional[float] = None,
+    ) -> Tuple[float, float]:
+        """Start a speed-limited gripper trajectory to one close ratio (0=open, 1=closed)."""
+
+        if self._active_gripper_task_id is not None:
+            raise RuntimeError(
+                'manual gripper commands are disabled while a gripper Task '
+                'command is active'
+            )
+        target = self._gripper_controller.command_ratio(
+            ratio,
+            side,
+            speed=speed,
+        )
+        initial_reference = self._gripper_controller.take_command_target()
+        if initial_reference is not None:
+            self._publish_gripper_target(initial_reference)
+        self._push_event(
+            'info',
+            f'Gripper ratio {float(ratio):.3f} requested for '
+            f'{str(side).lower()}: target={list(target)}, '
+            f'speed={speed if speed is not None else "default"} ratio/s.',
+        )
+        return target
+
     def _publish_gripper_target(
         self,
         target: Tuple[float, float],

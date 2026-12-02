@@ -19,39 +19,76 @@ stations:
       1: # 'LH1_1'
         kind: plain
         points: {place: {position: [0.0, 0.0], side: front, head_pitch_deg: 55}}
-        place: {point: place, tag: tag_1, offset: [-0.0496, 0.0629, -0.010]}
+        place: {point: place, tag: tag_11, offset: [-0.0496, 0.0629, -0.007]}
       2: # 'LH1_2'
         kind: plain
-        points: {place: {position: [0.0, -0.350], side: front, head_pitch_deg: 55}}
-        place: {point: place, tag: tag_2, offset: [-0.0497, 0.0626, -0.010]}
+        points: {place: {position: [0.0, -0.250], side: front, head_pitch_deg: 55}}
+        place: {point: place, tag: tag_12, offset: [-0.0497, 0.0626, -0.007]}
       3:
         enabled: false
         kind: plain
         points: {place: {position: [0.0, 0.0], side: front, head_pitch_deg: 55}}
-        place: {point: place, tag: tag_3, offset: [-0.0496, 0.0629, -0.010]}  # tag_n
+        place: {point: place, tag: tag_3, offset: [-0.0496, 0.0629, -0.007]}  # tag_n
   LH2:
     kind: plain
     points: {place: {position: [-0.2880, -0.4910] , side: right, head_pitch_deg: 50}}
-    place: {point: place, tag: tag_4, offset: [-0.0509, 0.0632, -0.009]}
+    place: {point: place, tag: tag_4, offset: [-0.0509, 0.0632, -0.007]}
   ZS:
     kind: door_switch
     points:
-      work:  {position: [0.0, 0.0],   side: left,  head_pitch_deg: 10}  # 문/스위치 작업 위치 (구 ZSSW)
-      via:   {position: [-0.75, 0.0], side: fixed, head_pitch_deg: 2}   # 경유 지점 (구 AP). fixed: 도착할 때 허리를 돌리지 않는다
-      place: {position: [-0.75, 0.70], side: front, head_pitch_deg: 50}  # 놓는 위치 (구 ZS)
+      work:  {position: [-1.45, 0.35],   side: left,  head_pitch_deg: 20}  # 문/스위치 작업 위치 (구 ZSSW)
+      via:   {position: [-2.25, 0.35], side: fixed, head_pitch_deg: 2}   # 경유 지점 (구 AP). fixed: 도착할 때 허리를 돌리지 않는다
+      place: {position: [-2.25, 1.35], side: front, head_pitch_deg: 50}  # 놓는 위치 (구 ZS)
     route: [work, via, place]                        # 작업 위치 -> 놓는 위치. 복귀는 역순
-    place:  {point: place, tag: tag_8, offset: [-0.05, 0.061, -0.009]}
+    place:
+      point: place
+      tag: tag_8
+      offset: [-0.0776, +0.0881, -0.008] 
+      # grip_pose (선택): 이 장비 place 지점에서 쓰는 파지 준비 자세 팔 관절 (deg). 없는 팔은 기본 자세.
+      #   place 지점으로 들어갈 때(허리 회전) + 집기/놓기 뒤 자세에 쓴다. ZS: 왼손을 위로 올린 자세
+      grip_pose:
+        left_arm: [-76.866225, 81.033851, -70.988866, -100.664353, 14.060962, 38.652539, -85.196777]
+      # gripper_open (선택): 집기 전 / 놓을 때 그리퍼 여는 정도 (0~1, 0.7 = 70%). 없으면 끝까지 연다.
+      gripper_open: 0.5
     work:
       # 벽 좌표 = 태그 축과 같은 [x 벽 따라 수평, y 위, z 벽에서 로봇 쪽] m.
       # wall_yaw_deg: work 지점에서 본 벽 방향 (base XY, 0 = +x, 90 = +y). 배치가 바뀌면 이 값만 고친다.
       wall_yaw_deg: 90.0
       door:
-        hinge_to_handle_wall: [0.18975, 0.0, 0.0325]   # 닫힘 상태 경첩 -> 손잡이 중심, 벽 좌표 (m)
+        # 문 원호: 경첩 축 -> 손잡이 수평 거리(반지름)와 문 닫힘 상태의 시작 각도.
+        #   arc_start_angle_deg: 경첩 -> 손잡이 방향. 0 = 벽과 평행(벽 따라 +x), + = 벽에서 로봇 쪽으로 튀어나온 각도
+        #   경첩이 손잡이 오른쪽(+x)에 있는 문이면 90 ~ 180 사이 값이 된다.
+        #   이전 hinge_to_handle_wall [0.210, 0.0, 0.059] = 반지름 0.2181, 각도 15.69 (평면 문: [0.18975, 0.0, 0.0325])
+        #   open_arc_radius_m: 문 열기 원호 반지름 (open 손잡이 잡는 점), close_arc_radius_m: 문 닫기 원호 반지름 (close 손잡이 잡는 점)
+        open_arc_radius_m: 0.232
+        close_arc_radius_m: 0.222
+        arc_start_angle_deg: 6.9
         swing_deg: 90.0
         # ee_offset_tag: 태그 -> 손(ee_right) 위치, 태그 축 [x 벽 따라 수평, y 위, z 벽에서 로봇 쪽] m
-        open:  {tag: tag_6, base_align_xy: [1.119, -0.326],   ee_offset_tag: [0.02, 0.09, 0.72]} # [0.619, -0.326], [0.02, 0.09, 0.02]
-        close: {tag: tag_55, base_align_xy: [0.4188, -0.1004], ee_offset_tag: [0.02, 0.08, 0.006]}
-      switch: {tag: tag_7, button_offset_in_tag: [0.0, 0.0], approach_standoff_m: 0.08, press_depth_m: 0.01}  # 접근: 태그 z 0.08 m, 누름: 거기서 벽 쪽으로 press_depth_m
+        # handle_yaw_deg (선택): 손잡이 면이 벽에서 위쪽 축 기준으로 틀어진 각도 (deg). 있으면 태그 회전 대신 이 고정 방향을 쓰고
+        #   위치만 카메라로 찾는다. 2026-11-27 Measurements: tag_5 (손잡이) in tag_32 (벽) frame rpy = [+0.03, +12.62, -0.46]
+        open:  {tag: tag_5, base_align_xy: [0.579, -0.226],   ee_offset_tag: [0.02, 0.09, 0.02]} #handle_yaw_deg: 12.62 # [0.619, -0.326], [0.02, 0.09, 0.02]
+        close:
+          tag: tag_6
+          base_align_xy: [0.3508,0.0504]
+          ee_offset_tag: [0.02, 0.08, 0.011]
+          # angle_from_tag: 닫기 직전 close 태그를 새로 보고 지금 문 개방각(경첩 기준, 닫힘 = 0)을 잰다.
+          #   pitch = 태그를 벽 축(wall_yaw_deg) 기준으로 본 위쪽 축 회전 각도 (Measurements 의 'in 벽 태그 frame' pitch 와 같은 정의)
+          #   개방각 = reference_open_deg + (pitch - reference_pitch_deg) / pitch_sign
+          #   pitch_sign -1: 문이 더 열릴수록 pitch 감소 (문이 위에서 봐서 시계 방향으로 열리는 지금 배치와 같은 기하)
+          #   reference_pitch_deg: 정확히 90° 열었을 때 close 태그 pitch. 예상값 +12 — door_close_arc_check 로 실측해서 고칠 것
+          #   close_range_deg 밖이거나 태그가 수직에서 max_tilt_deg 넘게 기울어 보이면 닫지 않는다 (보정/90° 대체 없음)
+          angle_from_tag:
+            reference_open_deg: 90.0
+            reference_pitch_deg: 12.62
+            pitch_sign: -1
+            close_range_deg: [80.0, 120.0]
+            max_tilt_deg: 20.0
+            # close_offset_deg: 계산된 개방각에서 이만큼 덜 닫는다 (예: 100° 계산 + 6 -> 94° 만 닫음).
+            #   원호는 실제 문 자세에서 시작하고 회전량만 줄어든다. 범위 검사(close_range_deg)는 계산된 개방각에 한다.
+            close_offset_deg: 0.0
+      # button_offset_in_tag: 태그 -> 스위치 버튼 중심 [x, y] m (태그 축). 2026-11-27 Measurements: tag_33 (버튼) in tag_7 frame xy = [-0.1036, 0.0092]
+      switch: {tag: tag_7, button_offset_in_tag: [-0.1041, 0.0092], approach_standoff_m: 0.09, press_depth_m: 0.02}  # 접근: 태그 z 0.08 m, 누름: 거기서 벽 쪽으로 press_depth_m
   # 아래는 실제 위치/태그 보정 전의 자리표시자 (enabled: false 동안 사용 불가).
   MPR:   {enabled: false, kind: plain, points: {place: {position: [0.0, 0.0], side: left, head_pitch_deg: 32}}, place: {point: place, tag: null}}
   INC:   {enabled: false, kind: plain, points: {place: {position: [0.0, 0.0], side: left, head_pitch_deg: 32}}, place: {point: place, tag: null}}

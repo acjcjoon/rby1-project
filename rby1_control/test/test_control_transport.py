@@ -30,6 +30,9 @@ class FakeControlNode:
     def command_gripper(self, action, side="both", *, speed=None):
         self.gripper_commands.append((action, side, speed))
 
+    def command_gripper_ratio(self, ratio, side="both", *, speed=None):
+        self.gripper_commands.append(("ratio", ratio, side, speed))
+
 
 def make_transport():
     node = FakeControlNode()
@@ -100,4 +103,30 @@ def test_manual_gripper_rejects_invalid_speed(speed):
             request_id="",
         )
 
+    assert node.gripper_commands == []
+
+
+def test_manual_gripper_ratio_is_forwarded():
+    transport, node = make_transport()
+
+    result = transport._dispatch_transport_command(
+        "set_gripper",
+        {"side": "left", "ratio": 0.3, "speed": 0.5},
+        request_id="",
+    )
+
+    assert result == "accepted"
+    assert node.gripper_commands == [("ratio", 0.3, "left", 0.5)]
+
+
+@pytest.mark.parametrize("ratio", [None, float("nan"), "x"])
+def test_manual_gripper_ratio_rejects_bad_ratio(ratio):
+    transport, node = make_transport()
+
+    with pytest.raises(ValueError, match="ratio"):
+        transport._dispatch_transport_command(
+            "set_gripper",
+            {"side": "left", "ratio": ratio},
+            request_id="",
+        )
     assert node.gripper_commands == []

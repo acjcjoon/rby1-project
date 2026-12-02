@@ -370,6 +370,19 @@ class ControlClient:
             arguments['speed'] = float(speed)
         self._send('close_gripper', arguments)
 
+    def set_gripper(
+        self,
+        side: str,
+        ratio: float,
+        speed: Optional[float] = None,
+    ) -> None:
+        """Move one or both grippers to a close ratio (0.0=open, 1.0=closed)."""
+
+        arguments: Dict[str, object] = {'side': str(side), 'ratio': float(ratio)}
+        if speed is not None:
+            arguments['speed'] = float(speed)
+        self._send('set_gripper', arguments)
+
     @staticmethod
     def _with_impedance(arguments: Dict[str, object], impedance) -> Dict[str, object]:
         # Manual (Joint tab) joint motions carry the same impedance wire dict

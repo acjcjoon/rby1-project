@@ -54,6 +54,8 @@ from .observation import (
     compose_pose_yaw_only,
     normalize_quaternion,
     observation_to_cartesian_target,
+    rotate_vector,
+    rpy_deg_to_quaternion,
 )
 
 
@@ -169,6 +171,12 @@ class CameraLinearAbsoluteStep:
     # Set by the camera contact helpers only: the resolved target is tracked
     # through the arm IK with joint impedance.
     impedance: Optional[JointImpedance] = None
+    # Base-frame object orientation used instead of the detected one: only the
+    # tag position comes from the camera (for poorly observed tag rotations).
+    fixed_object_orientation_xyzw: Optional[tuple[float, ...]] = None
+    # z_only: 태그로 계산한 목표에서 base z 만 쓰고 x/y/회전은 지금 TCP 값을 유지한다
+    # (높이를 먼저 맞추는 단계). 같은 관측을 재사용하는 다음 스텝이 나머지를 움직인다.
+    z_only: bool = False
 
     def __post_init__(self) -> None:
         group = str(self.group).strip()
@@ -259,6 +267,8 @@ class CameraLinearAbsoluteStep:
                 )
         if not isinstance(self.log_target_and_actual, bool):
             raise ValueError('log_target_and_actual must be a boolean')
+        if not isinstance(self.z_only, bool):
+            raise ValueError('z_only must be a boolean')
         offset_position = _finite_values(
             self.object_to_end_effector_position,
             3,
@@ -267,6 +277,16 @@ class CameraLinearAbsoluteStep:
         offset_orientation = normalize_quaternion(
             self.object_to_end_effector_orientation_xyzw
         )
+        if self.fixed_object_orientation_xyzw is not None:
+            if self.yaw_only:
+                raise ValueError(
+                    'fixed_object_orientation_xyzw cannot be combined with yaw_only'
+                )
+            object.__setattr__(
+                self,
+                'fixed_object_orientation_xyzw',
+                normalize_quaternion(self.fixed_object_orientation_xyzw),
+            )
         # Position stays anchored to the detected tag axes. Yaw symmetry only
         # selects an equivalent EE orientation; it must not rotate that offset.
 
@@ -344,9 +364,14 @@ class CameraLinearAbsoluteStep:
         if not isinstance(observation, ObjectObservation):
             raise TypeError('camera must return an ObjectObservation')
         compose = compose_pose_yaw_only if self.yaw_only else compose_pose_right
+        object_orientation = (
+            observation.orientation_xyzw
+            if self.fixed_object_orientation_xyzw is None
+            else self.fixed_object_orientation_xyzw
+        )
         position, orientation = compose(
             observation.position,
-            observation.orientation_xyzw,
+            object_orientation,
             self.object_to_end_effector_position,
             self.object_to_end_effector_orientation_xyzw,
         )
@@ -381,6 +406,10 @@ class CameraFrameLinearAbsoluteStep(CameraLinearAbsoluteStep):
         controlled_frame = str(self.controlled_frame).strip()
         if not controlled_frame:
             raise ValueError('controlled_frame must not be empty')
+        if self.fixed_object_orientation_xyzw is not None:
+            raise ValueError(
+                'fixed_object_orientation_xyzw is not supported for camera-frame control'
+            )
         if not isinstance(self.preserve_end_effector_orientation, bool):
             raise ValueError(
                 'preserve_end_effector_orientation must be a boolean'
@@ -610,6 +639,192 @@ class CameraMoveToTagStep:
 
 
 @dataclass(frozen=True)
+class DoorCloseArcStep:
+    """문 닫기 원호: 실행 시점에 close 태그를 새로 보고 지금 개방각만큼 경첩 중심으로 닫는다.
+
+    개방각 계산 (태그 pitch = 벽 축 기준, 위쪽(태그 y = 벽 y = base +z) 축 회전 각도, deg):
+        open_deg = reference_open_deg + (pitch - reference_pitch_deg) / pitch_sign
+    pitch_sign = -1 이면 문이 더 열릴수록 pitch 가 줄어든다 (문이 위에서 봐서 시계 방향으로
+    열리는 지금 배치의 기하와 같다). 벽 축 = Rz(wall_yaw - 90°)·Rx(90°) (base 기준).
+
+    원호: 경첩 중심, 반지름 radius_m. 닫힘 상태에서 TCP -> 경첩 방향이 closed_center_direction_deg
+    (base XY, arc_start_angle_deg 와 wall_yaw_deg 로 계산) 이므로, open_deg 만큼 열린 지금은
+    closed_center_direction_deg - open_deg 다. 거기서 반시계로 open_deg 만큼 돌려 닫힘 상태로 보낸다.
+    TCP 경유점은 스텝 시작 때 측정한 TCP 기준 상대값 (linear_path_relative 와 같다).
+
+    open_deg 가 [min_close_deg, max_close_deg] 밖이거나 태그가 수직에서 max_tilt_deg 보다
+    기울어 보이면 닫지 않고 Task 를 실패시킨다 (값을 범위 안으로 보정하지 않는다).
+
+    stage (두 스텝으로 쓴다):
+      'measure': close 태그 관측 -> open_deg 계산·검사 -> runner 가 기억. 로봇은 움직이지 않는다.
+                 reuse_previous_observation=True 면 직전 카메라 스텝(손잡이로 손 이동)의 같은 태그
+                 관측을 그대로 쓴다 (다시 찍지 않음 -> 손이 태그를 가려도 된다).
+                 False 면 새로 찍는다 (단독 확인용 door_close_arc_check).
+      'close':   같은 Task 의 measure 결과로 바로 원호를 보낸다 (다시 관측하지 않음).
+    """
+
+    group: str
+    object_id: str
+    radius_m: float
+    closed_center_direction_deg: float
+    wall_yaw_deg: float
+    reference_open_deg: float
+    reference_pitch_deg: float
+    pitch_sign: float
+    min_close_deg: float
+    max_close_deg: float
+    max_tilt_deg: float
+    step_deg: float
+    duration_per_90_deg_sec: float
+    linear_velocity: float
+    angular_velocity: float
+    yaw_follows_arc: bool = False
+    camera_source: str = 'd435'
+    detection_timeout_sec: float = 5.0
+    max_age_sec: Optional[float] = None
+    minimum_confidence: Optional[float] = None
+    stage: str = 'close'
+    reuse_previous_observation: bool = False
+    # 닫기 회전량 = 계산된 개방각 - close_offset_deg (원호 시작은 실제 문 자세 그대로, 덜 돌려 멈춘다)
+    close_offset_deg: float = 0.0
+
+    def __post_init__(self) -> None:
+        group = str(self.group).strip()
+        if group not in CARTESIAN_ARMS:
+            raise ValueError(f'door close arm must be one of {list(CARTESIAN_ARMS)}')
+        object_id = str(self.object_id).strip()
+        camera_source = str(self.camera_source).strip()
+        if not object_id or not camera_source:
+            raise ValueError('object_id and camera_source must not be empty')
+        for name in (
+            'radius_m', 'max_tilt_deg', 'step_deg', 'duration_per_90_deg_sec',
+            'linear_velocity', 'angular_velocity', 'detection_timeout_sec',
+        ):
+            object.__setattr__(self, name, _finite_number(getattr(self, name), name, positive=True))
+        for name in (
+            'closed_center_direction_deg', 'wall_yaw_deg', 'reference_open_deg',
+            'reference_pitch_deg', 'min_close_deg', 'max_close_deg', 'close_offset_deg',
+        ):
+            object.__setattr__(self, name, _finite_number(getattr(self, name), name))
+        pitch_sign = _finite_number(self.pitch_sign, 'pitch_sign')
+        if pitch_sign not in (-1.0, 1.0):
+            raise ValueError('pitch_sign must be -1 or 1')
+        if not 0.0 < self.min_close_deg < self.max_close_deg < 180.0:
+            raise ValueError('door close range must satisfy 0 < min < max < 180 deg')
+        for name in ('max_age_sec', 'minimum_confidence'):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, _finite_number(value, name, positive=True))
+        for name in ('yaw_follows_arc', 'reuse_previous_observation'):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f'{name} must be a boolean')
+        if self.stage not in ('measure', 'close'):
+            raise ValueError("door close stage must be 'measure' or 'close'")
+        if self.reuse_previous_observation and self.stage != 'measure':
+            raise ValueError('reuse_previous_observation applies to the measure stage only')
+        object.__setattr__(self, 'group', group)
+        object.__setattr__(self, 'object_id', object_id)
+        object.__setattr__(self, 'camera_source', camera_source)
+        object.__setattr__(self, 'pitch_sign', pitch_sign)
+
+    # -- 측정 -------------------------------------------------------------
+    def tag_pitch_and_tilt_deg(self, observation: ObjectObservation) -> tuple[float, float]:
+        """(벽 축 기준 태그 pitch, 태그 위쪽 축이 수직에서 기운 각도) [deg]. 관측은 base 프레임."""
+        if not isinstance(observation, ObjectObservation):
+            raise TypeError('camera must return an ObjectObservation')
+        if observation.frame_id != 'base':
+            raise ValueError(f'door close tag observation must be in base, got {observation.frame_id!r}')
+        tag_x = rotate_vector((1.0, 0.0, 0.0), observation.orientation_xyzw)
+        tag_y = rotate_vector((0.0, 1.0, 0.0), observation.orientation_xyzw)
+        tag_z = rotate_vector((0.0, 0.0, 1.0), observation.orientation_xyzw)
+        wall = rpy_deg_to_quaternion((90.0, 0.0, self.wall_yaw_deg - 90.0))
+        wall_x = rotate_vector((1.0, 0.0, 0.0), wall)
+        dot = lambda a, b: sum(u * v for u, v in zip(a, b))  # noqa: E731
+        # R_rel = R_wall^T R_tag 가 위쪽 축 회전 Ry(p) 이면 R_rel[0][0] = cos p, R_rel[0][2] = sin p
+        pitch = math.degrees(math.atan2(dot(wall_x, tag_z), dot(wall_x, tag_x)))
+        tilt = math.degrees(math.acos(max(-1.0, min(1.0, tag_y[2]))))
+        return pitch, tilt
+
+    def open_angle_deg(self, pitch_deg: float) -> float:
+        """태그 pitch -> 지금 문 개방각 (경첩 기준, 닫힘 = 0)."""
+        delta = (float(pitch_deg) - self.reference_pitch_deg + 180.0) % 360.0 - 180.0
+        return self.reference_open_deg + delta / self.pitch_sign
+
+    def measure(self, observation: ObjectObservation) -> tuple[float, float, float]:
+        """(open_deg, pitch_deg, tilt_deg). 관측이 유효하지 않거나 범위 밖이면 ValueError."""
+        pitch, tilt = self.tag_pitch_and_tilt_deg(observation)
+        if not all(math.isfinite(v) for v in (pitch, tilt)):
+            raise ValueError('door close tag orientation is not finite')
+        if tilt > self.max_tilt_deg:
+            raise ValueError(
+                f'door close tag {self.object_id!r} is tilted {tilt:.1f} deg from vertical '
+                f'(> {self.max_tilt_deg:.1f}); orientation not trusted, door not closed'
+            )
+        open_deg = self.open_angle_deg(pitch)
+        if not self.min_close_deg <= open_deg <= self.max_close_deg:
+            raise ValueError(
+                f'door close angle {open_deg:.1f} deg (tag pitch {pitch:.1f} deg) is outside '
+                f'[{self.min_close_deg:g}, {self.max_close_deg:g}] deg; door not closed'
+            )
+        self.sweep_deg(open_deg)   # offset 을 뺀 회전량도 양수여야 한다
+        return open_deg, pitch, tilt
+
+    # -- 원호 -------------------------------------------------------------
+    def center_direction_deg(self, open_deg: float) -> float:
+        """open_deg 만큼 열린 지금 TCP -> 경첩 방향 (base XY deg)."""
+        return (self.closed_center_direction_deg - float(open_deg)) % 360.0
+
+    def sweep_deg(self, open_deg: float) -> float:
+        """실제로 닫는 회전량 = 개방각 - close_offset_deg. 0 이하면 ValueError."""
+        sweep = float(open_deg) - self.close_offset_deg
+        if sweep <= 0.0:
+            raise ValueError(
+                f'door close sweep {sweep:.1f} deg (open {float(open_deg):.1f} - offset '
+                f'{self.close_offset_deg:g}) must be positive; door not closed'
+            )
+        return sweep
+
+    def path_command(self, open_deg: float) -> TaskCommand:
+        """지금 open_deg 만큼 열린 문 자세에서 (open_deg - close_offset_deg) 만큼 반시계로 닫는 경로.
+
+        원호 중심(TCP -> 경첩)은 실제 개방각 open_deg 로 정하고, 회전량만 offset 만큼 줄인다.
+        경유점은 스텝 시작 TCP 기준 상대값.
+        """
+        sweep = self.sweep_deg(open_deg)
+        waypoints = arc_waypoints(
+            self.radius_m,
+            self.center_direction_deg(open_deg),
+            sweep,
+            self.step_deg,
+            clockwise=False,
+            yaw_follows_arc=self.yaw_follows_arc,
+        )
+        return TaskCommand(
+            kind=CommandKind.LINEAR_PATH_STREAM_RELATIVE,
+            group=self.group,
+            waypoints=tuple(tuple(w) for w in waypoints),
+            minimum_time=self.duration_per_90_deg_sec * sweep / 90.0,
+            linear_velocity=self.linear_velocity,
+            angular_velocity=self.angular_velocity,
+        )
+
+    def resolve_observation(self, observation: ObjectObservation) -> tuple[TaskCommand, float, float]:
+        """관측 -> (닫기 경로, open_deg, pitch_deg). 검사 실패는 ValueError."""
+        open_deg, pitch, _ = self.measure(observation)
+        return self.path_command(open_deg), open_deg, pitch
+
+    @property
+    def observes_camera(self) -> bool:
+        """이 스텝이 카메라에서 새 프레임을 찍는지 (measure + 재사용 아님)."""
+        return self.stage == 'measure' and not self.reuse_previous_observation
+
+    def impedance_exit_role(self) -> tuple[str, tuple[str, ...]]:
+        if self.stage == 'measure':
+            return ('other', ())
+        return ('position', (self.group,))
+
+
+@dataclass(frozen=True)
 class RewindStep:
     """Repeat the complete Task, either forever or for a fixed total count."""
 
@@ -654,6 +869,7 @@ class BackgroundGripperStep:
 DynamicTaskStep = Union[
     TaskCommand,
     BackgroundGripperStep,
+    DoorCloseArcStep,
     CameraFrameLinearAbsoluteStep,
     CameraLinearAbsoluteStep,
     CameraLinearAbsolutePrintStep,
@@ -685,6 +901,7 @@ class DynamicTaskDefinition:
                     TaskCommand,
                     CameraLinearAbsoluteStep,
                     CameraMoveToTagStep,
+                    DoorCloseArcStep,
                     MoveToStep,
                     VslamStep,
                     BackgroundGripperStep,
@@ -711,6 +928,7 @@ class DynamicTaskDefinition:
                 (
                     CameraLinearAbsoluteStep,
                     CameraMoveToTagStep,
+                    DoorCloseArcStep,
                     MoveToStep,
                     VslamStep,
                     BackgroundGripperStep,
@@ -885,6 +1103,60 @@ class Task(_CanonicalTask):
         ))
         return self
 
+    def door_close_arc(
+        self,
+        arm: str,
+        object_id: str,
+        *,
+        stage: str,
+        radius_m: float,
+        closed_center_direction_deg: float,
+        wall_yaw_deg: float,
+        reference_open_deg: float,
+        reference_pitch_deg: float,
+        pitch_sign: float,
+        min_close_deg: float,
+        max_close_deg: float,
+        max_tilt_deg: float,
+        path_motion: Sequence[object],
+        step_deg: float = 2.0,
+        yaw_follows_arc: bool = False,
+        camera_source: str = 'd435',
+        detection_timeout_sec: float = 5.0,
+        reuse_previous_observation: bool = False,
+        close_offset_deg: float = 0.0,
+    ) -> 'Task':
+        """문 닫기 스텝 (DoorCloseArcStep). stage='measure' 로 개방각을 재고, 'close' 로 닫는다.
+
+        path_motion: [90° 닫기 기준 시간 s, 선속도 상한 m/s, 각속도 상한 rad/s].
+        실제 시간은 계산된 개방각에 비례한다 (120° 면 4/3 배).
+        """
+        duration, linear_velocity, angular_velocity = _values(path_motion, 3, 'path motion settings')
+        self.task_list.append(DoorCloseArcStep(
+            group=arm,
+            object_id=object_id,
+            radius_m=radius_m,
+            closed_center_direction_deg=closed_center_direction_deg,
+            wall_yaw_deg=wall_yaw_deg,
+            reference_open_deg=reference_open_deg,
+            reference_pitch_deg=reference_pitch_deg,
+            pitch_sign=pitch_sign,
+            min_close_deg=min_close_deg,
+            max_close_deg=max_close_deg,
+            max_tilt_deg=max_tilt_deg,
+            step_deg=step_deg,
+            duration_per_90_deg_sec=duration,
+            linear_velocity=linear_velocity,
+            angular_velocity=angular_velocity,
+            yaw_follows_arc=yaw_follows_arc,
+            camera_source=camera_source,
+            detection_timeout_sec=detection_timeout_sec,
+            stage=stage,
+            reuse_previous_observation=reuse_previous_observation,
+            close_offset_deg=close_offset_deg,
+        ))
+        return self
+
     def rewind(self, repeat_count: Optional[int] = None) -> 'Task':
         """Repeat this Task from its first step.
 
@@ -925,6 +1197,8 @@ class Task(_CanonicalTask):
             1.0,
         ),
         impedance: ImpedanceSpec = None,
+        fixed_object_orientation_xyzw: Optional[Sequence[object]] = None,
+        z_only: bool = False,
     ) -> 'Task':
         """Add a Cartesian target that will be captured during execution.
 
@@ -944,10 +1218,20 @@ class Task(_CanonicalTask):
         the X/Y offset is always rotated by the detected object yaw, not by
         the selected equivalent EE yaw.
 
+        ``fixed_object_orientation_xyzw`` (base frame) replaces the detected
+        object orientation: the camera then supplies only the tag position,
+        and both the offset and the EE orientation use this fixed rotation.
+        Use it when the tag rotation is poorly observed (e.g. a vertical tag
+        turned about the vertical axis) and the true angle was measured once.
+
         Position control by default. ``impedance=True`` (the "default"
         preset), a preset name or a ``JointImpedance`` tracks the resolved
         target with joint impedance (arms only); a later position-controlled
         step of the same arm is then required in the same Task.
+
+        ``z_only``: move only to the resolved target's base-frame Z; X, Y and
+        the orientation stay at the measured TCP pose. Follow it with a
+        ``reuse_previous_observation`` step to move the rest.
         """
 
         return self._append_camera_linear_absolute(
@@ -970,6 +1254,8 @@ class Task(_CanonicalTask):
                 object_to_end_effector_orientation_xyzw
             ),
             impedance=impedance,
+            fixed_object_orientation_xyzw=fixed_object_orientation_xyzw,
+            z_only=z_only,
         )
 
     def camera_linear_absolute_print(
@@ -1102,6 +1388,8 @@ class Task(_CanonicalTask):
         controlled_frame: Optional[str] = None,
         preserve_end_effector_orientation: bool = True,
         impedance: ImpedanceSpec = None,
+        fixed_object_orientation_xyzw: Optional[Sequence[object]] = None,
+        z_only: bool = False,
     ) -> 'Task':
         probe = _CanonicalTask('_camera_command_validation')
         probe._linear(
@@ -1120,6 +1408,12 @@ class Task(_CanonicalTask):
                     preserve_end_effector_orientation
                 ),
             })
+        if fixed_object_orientation_xyzw is not None:
+            step_options['fixed_object_orientation_xyzw'] = tuple(
+                fixed_object_orientation_xyzw
+            )
+        if z_only:
+            step_options['z_only'] = True
         self.task_list.append(step_type(
             group=str(motion.group),
             object_id=object_id,
@@ -1262,6 +1556,7 @@ class Task(_CanonicalTask):
                     TaskCommand,
                     CameraLinearAbsoluteStep,
                     CameraMoveToTagStep,
+                    DoorCloseArcStep,
                     MoveToStep,
                     VslamStep,
                     BackgroundGripperStep,
@@ -1283,6 +1578,7 @@ class Task(_CanonicalTask):
                 (
                     CameraLinearAbsoluteStep,
                     CameraMoveToTagStep,
+                    DoorCloseArcStep,
                     MoveToStep,
                     VslamStep,
                     BackgroundGripperStep,
@@ -1505,6 +1801,24 @@ def _station_tags(name: str, station: dict) -> list[tuple[str, str]]:
     return [(usage, tag) for usage, tag in found if tag is not None]
 
 
+def _validate_door_close_measure(name: str, measure: object) -> None:
+    """work.door.close.angle_from_tag: close 태그 pitch -> 문 개방각 계산 설정."""
+    where = f'Station {name!r} work.door.close.angle_from_tag'
+    if not isinstance(measure, dict):
+        raise ValueError(f'{where} must be a mapping')
+    _yaml_number(measure.get('reference_open_deg'), f'{where}.reference_open_deg')
+    _yaml_number(measure.get('reference_pitch_deg'), f'{where}.reference_pitch_deg')
+    if measure.get('pitch_sign') not in (-1, 1) or isinstance(measure.get('pitch_sign'), bool):
+        raise ValueError(f'{where}.pitch_sign must be -1 or 1')
+    low, high = _finite_list(measure.get('close_range_deg'), 2, f'{where}.close_range_deg [min, max]')
+    if not 0.0 < low < high < 180.0:
+        raise ValueError(f'{where}.close_range_deg must satisfy 0 < min < max < 180')
+    if _yaml_number(measure.get('max_tilt_deg'), f'{where}.max_tilt_deg') <= 0.0:
+        raise ValueError(f'{where}.max_tilt_deg must be positive')
+    if 'close_offset_deg' in measure:   # 선택, 없으면 0
+        _yaml_number(measure['close_offset_deg'], f'{where}.close_offset_deg')
+
+
 def _validate_station(name: object, station: object) -> None:
     if not isinstance(name, str) or not name.strip() or '.' in name:
         raise ValueError(f'settings.yaml station names must be nonempty strings without ".": {name!r}')
@@ -1545,6 +1859,16 @@ def _validate_station(name: object, station: object) -> None:
         raise ValueError(
             f'Station {name!r} place.head_pitch_deg moved to points.<point>.head_pitch_deg'
         )
+    grip_pose = place.get('grip_pose')
+    if grip_pose is not None:   # 선택: 이 장비 place 지점의 파지 준비 자세 팔 관절 (deg)
+        if not isinstance(grip_pose, dict) or not set(grip_pose) <= {'right_arm', 'left_arm'}:
+            raise ValueError(f'Station {name!r} place.grip_pose must map right_arm / left_arm')
+        for arm, joints in grip_pose.items():
+            _finite_list(joints, 7, f'Station {name!r} place.grip_pose.{arm} (7 joints, deg)')
+    if 'gripper_open' in place:   # 선택: 집기/놓기 때 그리퍼 여는 정도 (0~1, 1 = 끝까지)
+        opening = _yaml_number(place['gripper_open'], f'Station {name!r} place.gripper_open')
+        if not 0.0 < opening <= 1.0:
+            raise ValueError(f'Station {name!r} place.gripper_open must be in (0, 1]')
     if station['kind'] == 'door_switch':
         route = station.get('route')
         if (
@@ -1564,7 +1888,19 @@ def _validate_station(name: object, station: object) -> None:
         door = work.get('door')
         if not isinstance(door, dict) or not all(isinstance(door.get(a), dict) for a in ('open', 'close')):
             raise ValueError(f'Station {name!r} work.door must contain open and close mappings')
-        _finite_list(door.get('hinge_to_handle_wall'), 3, f'Station {name!r} work.door.hinge_to_handle_wall [x, y, z]')
+        if 'hinge_to_handle_wall' in door:
+            raise ValueError(
+                f'Station {name!r} work.door.hinge_to_handle_wall moved to arc_radius_m + arc_start_angle_deg'
+            )
+        if 'arc_radius_m' in door:
+            raise ValueError(
+                f'Station {name!r} work.door.arc_radius_m moved to open_arc_radius_m + close_arc_radius_m'
+            )
+        for action in ('open', 'close'):
+            key = f'{action}_arc_radius_m'
+            if _yaml_number(door.get(key), f'Station {name!r} work.door.{key}') <= 0.0:
+                raise ValueError(f'Station {name!r} work.door.{key} must be positive')
+        _yaml_number(door.get('arc_start_angle_deg'), f'Station {name!r} work.door.arc_start_angle_deg')
         _yaml_number(door.get('swing_deg'), f'Station {name!r} work.door.swing_deg')
         for action in ('open', 'close'):
             target = door[action]
@@ -1572,6 +1908,9 @@ def _validate_station(name: object, station: object) -> None:
                 raise ValueError(f'Station {name!r} work.door.{action}.tag must be a tag ID')
             _finite_list(target.get('base_align_xy'), 2, f'Station {name!r} work.door.{action}.base_align_xy [x, y]')
             _finite_list(target.get('ee_offset_tag'), 3, f'Station {name!r} work.door.{action}.ee_offset_tag [x, y, z]')
+            if target.get('handle_yaw_deg') is not None:
+                _yaml_number(target['handle_yaw_deg'], f'Station {name!r} work.door.{action}.handle_yaw_deg')
+        _validate_door_close_measure(name, door['close'].get('angle_from_tag'))
         switch = work.get('switch')
         if not isinstance(switch, dict):
             raise ValueError(f'Station {name!r} work.switch must be a mapping')
@@ -1731,6 +2070,7 @@ __all__ = [
     'CameraLinearAbsolutePrintStep',
     'CameraLinearAbsoluteStep',
     'CameraMoveToTagStep',
+    'DoorCloseArcStep',
     'Impedance',
     'JointImpedance',
     'JOINT_GROUP_DOF',
