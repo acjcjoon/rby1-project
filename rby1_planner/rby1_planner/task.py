@@ -993,6 +993,53 @@ def lh1_to_lh2_demo() -> RunnableTaskDefinition:
     task.extend(transfer('LH1_1', 'LH1_2'))
     return task.build()
 
+# transfer_demo_no_door_open: 갈 때 ZS 벽에서 떨어져 지나가는 거리 [m] (벽 = work 기준 +y).
+# 기존 transfer_demo 가 문을 연 뒤 base 를 -y 로 빼던 0.25 m 와 같다.
+ZS_WALL_CLEARANCE_M = 0.25
+
+def transfer_demo_no_door_open() -> RunnableTaskDefinition:
+    """transfer_demo 에서 ZS 문 열기 + 첫 스위치만 뺀 데모. 문은 미리 열어 둔다 (닫기 개방각 80~120°).
+
+    LH1_1 집기 -> 벽에서 떨어진 A, B 경유 (ZS.work 안 들름) -> ZS 놓기
+    -> via -> work 복귀 (기존과 같음) -> 스위치 -> 문 닫기 -> LH1_2 -> LH2 운반.
+    """
+    locations = _load_move_locations()
+    lh1_x, lh1_y, _ = _move_location(locations, 'LH1_1')
+    work_x, work_y, _ = _move_location(locations, 'ZS.work')
+    via_x, via_y, _ = _move_location(locations, 'ZS.via')
+    place_x, place_y, _ = _move_location(locations, 'ZS.place')
+    a = (work_x, work_y - ZS_WALL_CLEARANCE_M)   # A: work 에서 벽 반대쪽
+    b = (via_x, via_y - ZS_WALL_CLEARANCE_M)     # B: via 에서 벽 반대쪽
+    move_pitch = _load_move_head_pitch_deg()
+    right_arm, left_arm = _grip_arms('ZS')
+
+    task = Task('transfer_demo_no_door_open(LH1_1->ZS, LH1_2->LH2)')
+    # ① LH1_1 집기 (transfer 앞부분과 같다)
+    task.extend(object_gripping_initial_pose('front'))
+    task.extend(pick_at_station('LH1_1'))
+    # ② LH1_1 -> A -> B (허리 front 유지)
+    task.extend(head_pitch_pose(move_pitch))
+    task.move_to(a[0] - lh1_x, a[1] - lh1_y, 0.0, timeout_sec=15.0)
+    task.move_to(b[0] - a[0], b[1] - a[1], 0.0, timeout_sec=15.0)
+    # ③ B 에서 놓기 자세 (place_object(ZS) 단독 Task 와 같은 자세) -> place 이동 -> 놓기
+    task.whole_body_joint_absolute(
+        torso=(*SEARCH_TORSO_HEIGHT, _torso_yaw_deg('front')),
+        right_arm=right_arm, left_arm=left_arm,
+        joint_motion=(5.0, 2.0, 3.0),
+    )
+    task.move_to(place_x - b[0], place_y - b[1], 0.0, timeout_sec=15.0)
+    task.extend(place_object('ZS', set_pose=False))
+    # ④ 복귀: _door_switch_visit 복귀 부분과 같은 호출 (place -> via -> 자세 -> work)
+    task.extend(head_pitch_pose(move_pitch))
+    task.extend(turn_and_move('ZS.place', 'ZS.via', move_head=False, current_side='front'))
+    task.extend(pose_before_base_movement('left'))
+    task.extend(turn_and_move('ZS.via', 'ZS.work', move_head=False, current_side='left'))
+    # ⑤ close 태그 정렬 -> 스위치 -> 문 닫기 (기존 그대로)
+    task.extend(switch_and_close_door('ZS'))
+    # ⑥ ZS -> LH1_2 -> LH2 운반 (transfer_demo 뒷부분 그대로)
+    task.extend(transfer('LH1_2', 'LH2', start='ZS'))
+    return task.build()
+
 def impedance_demo_joint() -> Task:
     """오른팔 팔꿈치를 관절 임피던스로 10도 굽혔다가 위치제어로 되돌린다.
 
@@ -1187,6 +1234,7 @@ def build_tasks() -> dict[str, RunnableTaskDefinition]:
 
         # --- 6. 데모 ---
         'transfer_demo(LH1_1->ZS, LH1_2->LH2)': transfer_demo(),
+        'transfer_demo_no_door_open(LH1_1->ZS, LH1_2->LH2)': transfer_demo_no_door_open(),
         'lh1_to_lh2_demo(LH1_1->LH1_2)': lh1_to_lh2_demo(),
         'impedance_demo_press': impedance_demo_press(),
         'impedance_demo_joint': impedance_demo_joint(),
@@ -1217,7 +1265,7 @@ __all__ = [
     'open_door', 'open_door_at_work', 'close_door_at_work', 'switch_and_close_door', 'push_switch',
     'move_hand_from_door_to_switch', 'close_door',
     # 4. 장비 단위 / 5. 운반
-    'go_to', 'align_at_station', 'pick_at_station', 'place_at_station', 'pick_object', 'place_object', 'transfer', 'transfer_demo', 'lh1_to_lh2_demo',
+    'go_to', 'align_at_station', 'pick_at_station', 'place_at_station', 'pick_object', 'place_object', 'transfer', 'transfer_demo', 'lh1_to_lh2_demo', 'transfer_demo_no_door_open',
     # 6. 데모
     'impedance_demo_press', 'impedance_demo_joint', 'wave_both_arms',
     # 8. VSLAM
