@@ -1040,6 +1040,20 @@ def transfer_demo_no_door_open() -> RunnableTaskDefinition:
     task.extend(transfer('LH1_2', 'LH2', start='ZS'))
     return task.build()
 
+# full_demo: 시작 위치가 LH1_1 에서 base 뒤쪽(-x)으로 떨어진 거리 [m]. LH1_1 태그 정렬 한계(0.8 m)보다 작게.
+FULL_DEMO_START_BACK_M = 0.3
+
+def full_demo() -> RunnableTaskDefinition:
+    """허리 왼쪽(벽 방향)으로 돌려 양팔 흔들기 -> 허리 정면 -> base 앞으로 이동해 LH1_1 도착
+    -> transfer_demo_no_door_open. 로봇은 LH1_1 에서 FULL_DEMO_START_BACK_M 뒤에서 시작한다. 빈손으로 시작.
+    """
+    task = Task('full_demo')
+    task.extend(wave_both_arms(torso_yaw_deg=_torso_yaw_deg('left')))
+    task.extend(object_gripping_initial_pose('front'))   # 허리 정면 + 팔 파지 준비 자세
+    task.move_to(FULL_DEMO_START_BACK_M, 0.0, 0.0, timeout_sec=15.0)
+    task.extend(transfer_demo_no_door_open())
+    return task.build()
+
 def impedance_demo_joint() -> Task:
     """오른팔 팔꿈치를 관절 임피던스로 10도 굽혔다가 위치제어로 되돌린다.
 
@@ -1079,17 +1093,18 @@ def impedance_demo_press() -> Task:
     return task.build()
 
 # 양팔 흔들기 (인사)
-def wave_both_arms(count: int = 3) -> RunnableTaskDefinition:
+def wave_both_arms(count: int = 3, torso_yaw_deg: float = 0.0) -> RunnableTaskDefinition:
     """그리퍼를 닫고 정면을 본 채 양팔을 든 뒤 ``count`` 번 왼쪽-오른쪽으로 흔든다.
 
     왼쪽 스윙 동안 몸이 일어서며 그리퍼를 펴고, 오른쪽 스윙 동안 ready_pose 높이로
     내려오며 그리퍼를 오므린다. 닫힌 채 중립 자세(정면, ready_pose 높이)에서 끝난다.
+    torso_yaw_deg: 흔드는 동안 허리 yaw(torso_5) 각도. 0 = 정면, 90 = 왼쪽. 끝나도 그 방향 그대로다.
     """
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise ValueError('count must be a positive integer')
-    # 토르소: DOWN = ready_pose 높이에서 정면(yaw 0), UP = 약 4.5 cm 일어선 자세.
-    torso_down = [0.065048, 45.375276, -90.959835, 45.153373, 0.026976, 0.0]
-    torso_up = [0.065048, 40.0, -80.0, 39.568814, 0.026976, 0.0]
+    # 토르소: DOWN = ready_pose 높이, UP = 약 4.5 cm 일어선 자세. yaw 는 torso_yaw_deg.
+    torso_down = [0.065048, 45.375276, -90.959835, 45.153373, 0.026976, float(torso_yaw_deg)]
+    torso_up = [0.065048, 40.0, -80.0, 39.568814, 0.026976, float(torso_yaw_deg)]
     neutral = {
         'torso': torso_down,
         'right_arm': [-71.65, -31.12, -29.76, -101.88, -17.24, 3.04, 0.15],
@@ -1235,6 +1250,7 @@ def build_tasks() -> dict[str, RunnableTaskDefinition]:
         # --- 6. 데모 ---
         'transfer_demo(LH1_1->ZS, LH1_2->LH2)': transfer_demo(),
         'transfer_demo_no_door_open(LH1_1->ZS, LH1_2->LH2)': transfer_demo_no_door_open(),
+        'full_demo': full_demo(),   # 허리 왼쪽으로 흔들기 -> LH1_1 로 0.3 m 전진 -> transfer_demo_no_door_open
         'lh1_to_lh2_demo(LH1_1->LH1_2)': lh1_to_lh2_demo(),
         'impedance_demo_press': impedance_demo_press(),
         'impedance_demo_joint': impedance_demo_joint(),
@@ -1265,7 +1281,7 @@ __all__ = [
     'open_door', 'open_door_at_work', 'close_door_at_work', 'switch_and_close_door', 'push_switch',
     'move_hand_from_door_to_switch', 'close_door',
     # 4. 장비 단위 / 5. 운반
-    'go_to', 'align_at_station', 'pick_at_station', 'place_at_station', 'pick_object', 'place_object', 'transfer', 'transfer_demo', 'lh1_to_lh2_demo', 'transfer_demo_no_door_open',
+    'go_to', 'align_at_station', 'pick_at_station', 'place_at_station', 'pick_object', 'place_object', 'transfer', 'transfer_demo', 'lh1_to_lh2_demo', 'transfer_demo_no_door_open', 'full_demo',
     # 6. 데모
     'impedance_demo_press', 'impedance_demo_joint', 'wave_both_arms',
     # 8. VSLAM
