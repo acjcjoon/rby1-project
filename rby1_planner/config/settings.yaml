@@ -15,35 +15,47 @@ head_pitch_deg: {move: 2.0}
 # 지점 참조: 'LH1_1' (= LH1_1 의 place 지점) 또는 'ZS.work'. 태그 ID 는 장비 전체에서 한 번만 쓴다.
 stations:
   LH1:
+    # grip_pose (선택): 파지 준비 자세. 묶음에 적으면 모든 slot (LH1_1, LH1_2 ...) 이 같이 쓴다.
+    #   torso_height: 허리 높이 torso_0~4 (deg). 허리 방향(yaw)은 그 slot 의 side (front).
+    #   기본 높이 [0.058956, 39.346066, -78.884882, 39.102191, 0.031110] (허리 끝 z 1.147 m) 보다 7.3 cm 높게.
+    #   SDK 모델 FK: 허리 끝 z 1.220 m, 상체 기울기/수평 위치는 search_pose 와 같음.
+    grip_pose:
+      torso_height: [0.042858, 28.607963, -57.372563, 28.364306, 0.056998]
     slots:
       1: # 'LH1_1'
         kind: plain
-        points: {place: {position: [0.0, 0.0], side: front, head_pitch_deg: 55}}
-        place: {point: place, tag: tag_11, offset: [-0.0496, 0.0629, -0.007]}
+        points: {place: {position: [0.0, 0.0], side: front, head_pitch_deg: 52}}
+        place: {point: place, tag: tag_11, offset: [-0.0506, 0.0626, -0.006]}
       2: # 'LH1_2'
         kind: plain
-        points: {place: {position: [0.0, -0.250], side: front, head_pitch_deg: 55}}
-        place: {point: place, tag: tag_12, offset: [-0.0497, 0.0626, -0.007]}
+        points: {place: {position: [0.0, -0.250], side: front, head_pitch_deg: 52}}
+        place: {point: place, tag: tag_12, offset: [-0.0506, 0.0626, -0.006]}
       3:
         enabled: false
         kind: plain
-        points: {place: {position: [0.0, 0.0], side: front, head_pitch_deg: 55}}
-        place: {point: place, tag: tag_3, offset: [-0.0496, 0.0629, -0.007]}  # tag_n
+        points: {place: {position: [0.0, 0.0], side: front, head_pitch_deg: 50}}
+        place: {point: place, tag: tag_3, offset: [-0.0506, 0.0626, -0.006]}  # tag_n
   LH2:
     kind: plain
-    points: {place: {position: [-0.2880, -0.4910] , side: right, head_pitch_deg: 50}}
-    place: {point: place, tag: tag_4, offset: [-0.0509, 0.0632, -0.007]}
+    points: {place: {position: [-0.2880, -0.4910] , side: right, head_pitch_deg: 52}}
+    place:
+      point: place
+      tag: tag_4
+      offset: [-0.0509, 0.0628, -0.006] 
+      # grip_pose.torso_height: 파지 준비 자세 허리 높이 torso_0~4 (deg). 기본 높이 (허리 끝 z 1.147 m), yaw 는 side (right)
+      grip_pose:
+        torso_height: [0.058956, 39.346066, -78.884882, 39.102191, 0.031110]
   ZS:
     kind: door_switch
     points:
       work:  {position: [-1.45, 0.35],   side: left,  head_pitch_deg: 20}  # 문/스위치 작업 위치 (구 ZSSW)
-      via:   {position: [-2.25, 0.35], side: fixed, head_pitch_deg: 2}   # 경유 지점 (구 AP). fixed: 도착할 때 허리를 돌리지 않는다
-      place: {position: [-2.25, 1.35], side: front, head_pitch_deg: 50}  # 놓는 위치 (구 ZS)
+      via:   {position: [-2.05, 0.35], side: fixed, head_pitch_deg: 2}   # 경유 지점 (구 AP). fixed: 도착할 때 허리를 돌리지 않는다
+      place: {position: [-2.05, 1.00], side: front, head_pitch_deg: 50}  # 놓는 위치 (구 ZS)
     route: [work, via, place]                        # 작업 위치 -> 놓는 위치. 복귀는 역순
     place:
-      point: place
+      point: place  
       tag: tag_8
-      offset: [-0.0776, +0.0881, -0.008] 
+      offset: [-0.0787, +0.0894, -0.0105]   
       # grip_pose (선택): 이 장비 place 지점에서 쓰는 파지 준비 자세 팔 관절 (deg). 없는 팔은 기본 자세.
       #   place 지점으로 들어갈 때(허리 회전) + 집기/놓기 뒤 자세에 쓴다. ZS: 왼손을 위로 올린 자세
       grip_pose:
@@ -61,17 +73,17 @@ stations:
         #   이전 hinge_to_handle_wall [0.210, 0.0, 0.059] = 반지름 0.2181, 각도 15.69 (평면 문: [0.18975, 0.0, 0.0325])
         #   open_arc_radius_m: 문 열기 원호 반지름 (open 손잡이 잡는 점), close_arc_radius_m: 문 닫기 원호 반지름 (close 손잡이 잡는 점)
         open_arc_radius_m: 0.232
-        close_arc_radius_m: 0.222
+        close_arc_radius_m: 0.225
         arc_start_angle_deg: 6.9
         swing_deg: 90.0
         # ee_offset_tag: 태그 -> 손(ee_right) 위치, 태그 축 [x 벽 따라 수평, y 위, z 벽에서 로봇 쪽] m
         # handle_yaw_deg (선택): 손잡이 면이 벽에서 위쪽 축 기준으로 틀어진 각도 (deg). 있으면 태그 회전 대신 이 고정 방향을 쓰고
         #   위치만 카메라로 찾는다. 2026-11-27 Measurements: tag_5 (손잡이) in tag_32 (벽) frame rpy = [+0.03, +12.62, -0.46]
-        open:  {tag: tag_5, base_align_xy: [0.579, -0.226],   ee_offset_tag: [0.02, 0.09, 0.02]} #handle_yaw_deg: 12.62 # [0.619, -0.326], [0.02, 0.09, 0.02]
+        open:  {tag: tag_5, base_align_xy: [0.589, -0.226],   ee_offset_tag: [0.02, 0.09, 0.02]} #handle_yaw_deg: 12.62 # [0.619, -0.326], [0.02, 0.09, 0.02]
         close:
           tag: tag_6
           base_align_xy: [0.3508,0.0504]
-          ee_offset_tag: [0.02, 0.08, 0.011]
+          ee_offset_tag: [0.02, 0.08, 0.016]
           # angle_from_tag: 닫기 직전 close 태그를 새로 보고 지금 문 개방각(경첩 기준, 닫힘 = 0)을 잰다.
           #   pitch = 태그를 벽 축(wall_yaw_deg) 기준으로 본 위쪽 축 회전 각도 (Measurements 의 'in 벽 태그 frame' pitch 와 같은 정의)
           #   개방각 = reference_open_deg + (pitch - reference_pitch_deg) / pitch_sign
@@ -81,14 +93,14 @@ stations:
           angle_from_tag:
             reference_open_deg: 90.0
             reference_pitch_deg: 12.62
-            pitch_sign: -1
+            pitch_sign: -1.0
             close_range_deg: [80.0, 120.0]
             max_tilt_deg: 20.0
             # close_offset_deg: 계산된 개방각에서 이만큼 덜 닫는다 (예: 100° 계산 + 6 -> 94° 만 닫음).
             #   원호는 실제 문 자세에서 시작하고 회전량만 줄어든다. 범위 검사(close_range_deg)는 계산된 개방각에 한다.
             close_offset_deg: 0.0
       # button_offset_in_tag: 태그 -> 스위치 버튼 중심 [x, y] m (태그 축). 2026-11-27 Measurements: tag_33 (버튼) in tag_7 frame xy = [-0.1036, 0.0092]
-      switch: {tag: tag_7, button_offset_in_tag: [-0.1041, 0.0092], approach_standoff_m: 0.09, press_depth_m: 0.02}  # 접근: 태그 z 0.08 m, 누름: 거기서 벽 쪽으로 press_depth_m
+      switch: {tag: tag_7, button_offset_in_tag: [-0.1041, 0.0112], approach_standoff_m: 0.09, press_depth_m: 0.02}  # 접근: 태그 z 0.08 m, 누름: 거기서 벽 쪽으로 press_depth_m
   # 아래는 실제 위치/태그 보정 전의 자리표시자 (enabled: false 동안 사용 불가).
   MPR:   {enabled: false, kind: plain, points: {place: {position: [0.0, 0.0], side: left, head_pitch_deg: 32}}, place: {point: place, tag: null}}
   INC:   {enabled: false, kind: plain, points: {place: {position: [0.0, 0.0], side: left, head_pitch_deg: 32}}, place: {point: place, tag: null}}

@@ -98,10 +98,17 @@ def ready_pose() -> Task:
     )
     return task.build()
 
-def _grip_torso(side: str) -> tuple:
-    """허리 관절 6개 값: 높이(torso_0~4)는 공통, yaw(torso_5)만 side 로 고른다."""
-    # height = (0.065048, 45.375276, -90.959835, 45.153373, 0.026976)  # torso_0~4
-    height = [0.058956, 39.346066, -78.884882, 39.102191, 0.031110]
+# 파지 준비 자세 기본 허리 높이 (torso_0~4). 장비별 grip_pose.torso_height 가 없으면 이 값.
+# height = (0.065048, 45.375276, -90.959835, 45.153373, 0.026976)  # 이전 값
+GRIP_TORSO_HEIGHT = (0.058956, 39.346066, -78.884882, 39.102191, 0.031110)
+
+def _grip_torso(side: str, station: Optional[str] = None) -> tuple:
+    """허리 관절 6개 값: 높이(torso_0~4) + yaw(torso_5, side).
+
+    높이: station 의 settings.yaml place.grip_pose.torso_height 가 있으면 그 값, 없으면 GRIP_TORSO_HEIGHT.
+    """
+    grip = {} if station is None else (_load_station(station)['place'].get('grip_pose') or {})
+    height = tuple(float(v) for v in grip.get('torso_height', GRIP_TORSO_HEIGHT))
     return (*height, _torso_yaw_deg(side))
 
 def _torso_yaw_deg(side: str) -> float:
@@ -158,27 +165,41 @@ def object_gripping_initial_pose(
     *,
     head_pitch_deg: Optional[float] = None,
     station: Optional[str] = None,
+    arms_only: bool = False,
+    torso_height: Optional[Sequence[float]] = None,
 ) -> Task:
-    """양팔 파지 준비 자세.
+    """양팔 파지 준비 자세 (+ 허리).
 
-    torso=None 이면 팔만 움직인다 (허리 그대로).
-    torso='front' / 'left' / 'right' 이면 허리와 팔을 한 스텝에서 같이 움직인다.
-    joint_motion: [최소 시간 s, 속도, 가속도]. 생략 시 팔만 (1.5, 2.0, 3.0),
-    허리 포함 (5.0, 2.0, 3.0).
+    station 없음: 기본 자세. torso=None 이면 팔만, 'front' / 'left' / 'right' 면 허리도 같이 (기본 높이).
+    station 있음 ('LH1_1', 'LH2', 'ZS' ...): 그 장비 settings.yaml place.grip_pose 값을 쓴다.
+      팔 = grip_pose.right_arm / left_arm, 허리 높이 = grip_pose.torso_height (없는 값은 기본값).
+      torso 를 안 주면 허리 방향은 그 장비 집기/놓기 지점의 side (예: LH1 = front).
+      arms_only=True 면 허리는 움직이지 않는다 (팔만).
+    torso_height: 주면 허리 높이(torso_0~4)를 이 값으로 (station/기본값 대신).
+    joint_motion: [최소 시간 s, 속도, 가속도]. 생략 시 팔만 (1.5, 2.0, 3.0), 허리 포함 (5.0, 2.0, 3.0).
     head_pitch_deg: 주면 머리 pitch 도 같은 스텝에서 같이 맞춘다
     (머리 속도/가속도는 control 이 머리 상한으로 낮춘다).
-    station: 주면 그 장비의 settings.yaml place.grip_pose 팔 자세를 쓴다 (예: ZS 는 왼손을 높게).
     """
     right_arm, left_arm = _grip_arms(station)
+    side = torso
+    if side is None and station is not None and not arms_only:
+        _, _, side = _move_location(_load_move_locations(), _place_point(station))
+        if side == FIXED_SIDE:
+            side = None
+    if arms_only:
+        side = None
     if joint_motion is None:
-        joint_motion = (1.5, 2.0, 3.0) if torso is None else (5.0, 2.0, 3.0)
+        joint_motion = (1.5, 2.0, 3.0) if side is None else (5.0, 2.0, 3.0)
 
     # 이름: object_gripping_initial_pose / (front) / (ZS) / (front,ZS)  — Scenario 등록 키와 같아야 한다
     args = [a for a in (torso, station) if a is not None]
     name = 'object_gripping_initial_pose' + (f"({','.join(args)})" if args else '')
     task = Task(name)
     task.whole_body_joint_absolute(
-        torso=None if torso is None else _grip_torso(torso),
+        torso=None if side is None else (
+            _grip_torso(side, station) if torso_height is None
+            else (*(float(v) for v in torso_height), _torso_yaw_deg(side))
+        ),
         right_arm=right_arm, left_arm=left_arm, head=_head_target(head_pitch_deg),
         joint_motion=joint_motion,
     )
@@ -256,6 +277,24 @@ def head_pitch_pose(pitch_deg: float, joint_motion: Sequence[float] = (1.5, 1.5,
 # ===========================================================================
 # 2. 기본 동작 — base 이동, 태그 기준 손 접근, 문 원호
 # ===========================================================================
+# base 이동 시간 제한. rby1_navigation config/navigation.yaml max_linear_velocity (m/s) 기준으로
+# 거리에 비례해 늘린다 (가속/감속, 도착 정착 여유 포함). 짧은 이동은 최소 MOVE_TIMEOUT_MIN_SEC.
+NAV_MAX_LINEAR_VELOCITY = 0.15
+MOVE_TIMEOUT_MIN_SEC = 15.0
+
+def _move_timeout_sec(x: float, y: float) -> float:
+    """base 상대 이동 (x, y) [m] 의 시간 제한: 최고 속도 기준 시간의 2 배 + 5 s, 최소 15 s."""
+    return max(MOVE_TIMEOUT_MIN_SEC, 2.0 * math.hypot(x, y) / NAV_MAX_LINEAR_VELOCITY + 5.0)
+
+def _move_base(task: Task, x: float, y: float) -> None:
+    """base 를 지금 base 기준 (x, y) m 만큼 직선 이동 (회전 없음). 시간 제한은 거리에 맞춘다."""
+    task.move_to(x, y, 0.0, timeout_sec=_move_timeout_sec(x, y))
+
+def _is_door_switch_work(ref: str) -> bool:
+    """지점 참조가 door_switch 장비의 작업 지점 ('ZS.work') 인지."""
+    station, _, point = ref.partition('.')
+    return point == 'work' and _load_station(station)['kind'] == 'door_switch'
+
 def turn_and_move(
     start_point: str,
     end_point: str,
@@ -263,6 +302,7 @@ def turn_and_move(
     move_head: bool = True,
     current_side: Optional[str] = None,
     keep_torso_height: bool = False,
+    start_offset: Sequence[float] = (0.0, 0.0),
 ) -> RunnableTaskDefinition:
     """허리 방향이 바뀌면 먼저 맞추고(머리 이동도 같은 스텝) start -> end 로 base 를 직선 이동한다.
 
@@ -270,6 +310,8 @@ def turn_and_move(
     current_side: 지금 허리 방향. 생략하면 start 지점의 side (fixed 지점에서 출발하면 필수).
     keep_torso_height: True 면 허리 높이(torso_0~4)는 지금 그대로 두고 yaw(torso_5)만 상대 회전한다.
         팔(+머리)은 먼저 파지 준비 자세로 맞춘 뒤 허리를 돌린다 (한 스텝에 섞을 수 없다).
+    start_offset: base 가 start 지점에서 이만큼 [x, y] m 옮겨져 있다 (코드가 낸 base 이동).
+        이동량에서 빼서 end 에 정확히 도착하게 한다. base 축 = 공통 좌표 축 (base 방향은 모든 지점에서 같다).
     """
     locations = _load_move_locations()
 
@@ -288,17 +330,21 @@ def turn_and_move(
         # 장비의 집기/놓기 지점으로 들어가면 그 장비의 파지 준비 자세 (grip_pose) 를 쓴다.
         station = _place_station(end_point)
         if keep_torso_height:
-            task.extend(object_gripping_initial_pose(head_pitch_deg=head_pitch, station=station))
+            task.extend(object_gripping_initial_pose(head_pitch_deg=head_pitch, station=station, arms_only=True))
             yaw = _torso_yaw_deg(side) - _torso_yaw_deg(start_side)
             task.joint_relative('torso', (0.0, 0.0, 0.0, 0.0, 0.0, yaw), (5.0, 2.0, 3.0))
         else:
+            # door_switch 장비 작업 지점(work)으로 들어갈 때는 도착 후 search_pose 로 문 작업을 하므로
+            # 처음부터 그 허리 높이로 돈다 (낮췄다가 다시 올리지 않게).
+            work_height = SEARCH_TORSO_HEIGHT if _is_door_switch_work(end_point) else None
             task.extend(object_gripping_initial_pose(
-                side, head_pitch_deg=head_pitch, station=station,
+                side, head_pitch_deg=head_pitch, station=station, torso_height=work_height,
             ))
     elif head_pitch is not None:
         task.extend(head_pitch_pose(head_pitch))
 
-    task.move_to(end_x - start_x, end_y - start_y, 0.0, timeout_sec=15.0)
+    offset_x, offset_y = (float(v) for v in start_offset)
+    _move_base(task, end_x - start_x - offset_x, end_y - start_y - offset_y)
     return task.build()
 
 def align_base_to_door(
@@ -718,6 +764,11 @@ def move_hand_from_door_to_switch(
     return task.build()
 
 
+# door_switch 장비(ZS) work 지점에서 코드가 내는 base 이동 [x, y] m (지금 base 기준 상대 이동).
+# 경로 계산이 이 값을 빼서 보정한다 (_door_switch_visit / go_to), 숫자를 바꿔도 보정이 같이 따라간다.
+SWITCH_RETREAT_BASE_MOVE = (0.0, -0.25)     # 스위치 누른 뒤 (문 연 뒤) -> 이후 work -> via 출발점
+CLOSE_DOOR_BASE_MOVE = (-0.15, -0.05)       # 문 닫기 중 (손 뒤로 뺀 뒤) -> 이후 장비를 떠날 때 출발점
+
 def close_door(
     station: str = 'ZS',
     hand_motion: Sequence[float] = (2.0, 0.1, 0.3, 0.5),
@@ -742,8 +793,9 @@ def close_door(
     )
     # 스위치 -> 닫기 손잡이 쪽 (벽 좌표): 벽에서 떼고 벽 따라 이동
     task.linear_relative(SWITCH_DOOR_ARM, _wall_move(station, (0.0, 0.0, 0.18)), hand_motion)
-    # base 를 -x 15 cm, -y 5 cm 이동 (지금 base 기준 상대 이동, 한 번에 직선, 팔/허리 그대로)
-    task.move_to(-0.15, -0.05, 0.0, timeout_sec=15.0)
+    # base 를 -x 15 cm, -y 5 cm 이동 (지금 base 기준 상대 이동, 한 번에 직선, 팔/허리 그대로).
+    # 이 장비를 떠날 때 go_to 가 이만큼 보정한다 (_station_exit_offset).
+    _move_base(task, *CLOSE_DOOR_BASE_MOVE)
     task.linear_relative(SWITCH_DOOR_ARM, _wall_move(station, (-0.15, 0.0, 0.0)), hand_motion)
     task.extend(_grasp_close_and_release(station, hand_motion))
     return task.build()
@@ -794,11 +846,26 @@ def _entry_point(station: str) -> str:
         return f'{station}.work'
     return f"{station}.{config['place']['point']}"
 
+def _station_exit_offset(station: str) -> tuple[float, float]:
+    """장비 작업을 마치고 떠날 때 base 가 출입 지점에서 옮겨져 있는 양 [x, y] m.
+
+    door_switch 장비(ZS)는 문 닫기 중 CLOSE_DOOR_BASE_MOVE 만큼 움직인 채 끝난다. plain 장비는 0.
+    """
+    if _load_station(station)['kind'] == 'door_switch':
+        return CLOSE_DOOR_BASE_MOVE
+    return (0.0, 0.0)
+
 def go_to(from_station: str, to_station: str) -> RunnableTaskDefinition:
-    """장비 출입 지점 사이를 직선 이동한다 (허리 방향이 다르면 먼저 맞춘다)."""
+    """장비 출입 지점 사이를 직선 이동한다 (허리 방향이 다르면 먼저 맞춘다).
+
+    from_station 작업(문 닫기 등)으로 base 가 출입 지점에서 옮겨져 있으면 그만큼 보정한다.
+    """
     task = Task(f'go_to({from_station},{to_station})')
     if from_station != to_station:
-        task.extend(turn_and_move(_entry_point(from_station), _entry_point(to_station)))
+        task.extend(turn_and_move(
+            _entry_point(from_station), _entry_point(to_station),
+            start_offset=_station_exit_offset(from_station),
+        ))
     return task.build()
 
 def align_at_station(station: str, *, set_torso: bool = True) -> RunnableTaskDefinition:
@@ -849,7 +916,7 @@ def _pick_or_place(
         task.extend(put_down_object_in_place(
             tag, arm=TRANSFER_ARM, gripper_open=gripper_open, **motion,
         ))
-    task.extend(object_gripping_initial_pose(station=station))
+    task.extend(object_gripping_initial_pose(station=station, arms_only=True))   # 팔만, 허리 그대로
     return task.build()
 
 def _object_at_station(station: str, action: str, set_pose: bool) -> RunnableTaskDefinition:
@@ -910,16 +977,19 @@ def _door_switch_visit(
     task.extend(push_switch(station))
     # # 스위치를 누른 뒤 오른손을 벽에서 뺀다 (벽 좌표 z 0.25 m).
     # task.linear_relative(SWITCH_DOOR_ARM, _wall_move(station, (0.0, 0.0, 0.25)), hand_motion)
-    # 손을 뺀 뒤 base 를 -Y(오른쪽)로 0.3 m 이동 (현재 base 기준 상대 이동).
-    task.move_to(0.0, -0.25, 0.0, timeout_sec=15.0)
+    # 손을 뺀 뒤 base 를 -Y(오른쪽)로 25 cm 이동 (현재 base 기준 상대 이동).
+    _move_base(task, *SWITCH_RETREAT_BASE_MOVE)
 
     # 허리 방향을 따라가며 이동한다: side: fixed 경유 지점에서는 허리를 그대로 둔다.
+    # base 는 스위치 뒤 SWITCH_RETREAT_BASE_MOVE 만큼 옮겨진 채로 경유 지점까지 간다 (벽/문에서 떨어져 지나감).
+    # 마지막 구간 (-> place) 에서만 그만큼 보정해 place 에 정확히 도착한다.
     side = route_side[route[0]]
     task.extend(head_pitch_pose(move_pitch))
     for start, end in zip(route, route[1:]):
         # 문 작업 때의 허리 높이를 유지하고 방향(yaw)만 바꾼다.
         task.extend(turn_and_move(
             start, end, move_head=False, current_side=side, keep_torso_height=True,
+            start_offset=SWITCH_RETREAT_BASE_MOVE if end == route[-1] else (0.0, 0.0),
         ))
         if route_side[end] != FIXED_SIDE:
             side = route_side[end]
@@ -968,9 +1038,16 @@ def transfer(source: str, destination: str, *, start: Optional[str] = None) -> R
     if source == destination:
         raise ValueError(f'source and destination must differ, got {source!r}')
     here = source if start is None else start
-    _, _, side = _move_location(_load_move_locations(), _entry_point(here))
+    locations = _load_move_locations()
+    _, _, side = _move_location(locations, _entry_point(here))
+    _, _, source_side = _move_location(locations, _entry_point(source))
     task = Task(f'transfer({source},{destination})')
-    task.extend(object_gripping_initial_pose(side))
+    # 시작 자세: 지금 지점의 허리 방향 + (장비 집기/놓기 지점이면) 그 장비의 허리 높이/팔 자세.
+    # 다른 장비에서 출발하고 첫 이동(go_to)에서 어차피 허리를 돌리며 자세를 잡으면 건너뛴다
+    # (같은 자리에서 두 번 연속으로 허리를 움직이지 않게).
+    turns_on_first_move = here != source and source_side not in (FIXED_SIDE, side)
+    if not turns_on_first_move:
+        task.extend(object_gripping_initial_pose(side, station=_place_station(_entry_point(here))))
     task.extend(go_to(here, source))
     task.extend(pick_at_station(source))
     task.extend(go_to(source, destination))
@@ -997,37 +1074,37 @@ def lh1_to_lh2_demo() -> RunnableTaskDefinition:
 # 기존 transfer_demo 가 문을 연 뒤 base 를 -y 로 빼던 0.25 m 와 같다.
 ZS_WALL_CLEARANCE_M = 0.25
 
-def transfer_demo_no_door_open() -> RunnableTaskDefinition:
+def transfer_demo_no_door_open(*, start_pose: bool = True) -> RunnableTaskDefinition:
     """transfer_demo 에서 ZS 문 열기 + 첫 스위치만 뺀 데모. 문은 미리 열어 둔다 (닫기 개방각 80~120°).
 
-    LH1_1 집기 -> 벽에서 떨어진 A, B 경유 (ZS.work 안 들름) -> ZS 놓기
+    LH1_1 집기 -> 벽에서 떨어진 B (via 옆) 로 바로 이동 (ZS.work 안 들름) -> ZS 놓기
     -> via -> work 복귀 (기존과 같음) -> 스위치 -> 문 닫기 -> LH1_2 -> LH2 운반.
     """
     locations = _load_move_locations()
     lh1_x, lh1_y, _ = _move_location(locations, 'LH1_1')
-    work_x, work_y, _ = _move_location(locations, 'ZS.work')
     via_x, via_y, _ = _move_location(locations, 'ZS.via')
     place_x, place_y, _ = _move_location(locations, 'ZS.place')
-    a = (work_x, work_y - ZS_WALL_CLEARANCE_M)   # A: work 에서 벽 반대쪽
     b = (via_x, via_y - ZS_WALL_CLEARANCE_M)     # B: via 에서 벽 반대쪽
     move_pitch = _load_move_head_pitch_deg()
     right_arm, left_arm = _grip_arms('ZS')
 
     task = Task('transfer_demo_no_door_open(LH1_1->ZS, LH1_2->LH2)')
-    # ① LH1_1 집기 (transfer 앞부분과 같다)
-    task.extend(object_gripping_initial_pose('front'))
+    # ① LH1_1 집기 (transfer 앞부분과 같다: LH1_1 의 yaml grip_pose 허리 높이 + side).
+    #    start_pose=False: 앞 Task 가 이미 이 자세로 LH1_1 에 들어왔다 (full_demo).
+    if start_pose:
+        task.extend(object_gripping_initial_pose('front', station='LH1_1'))
     task.extend(pick_at_station('LH1_1'))
-    # ② LH1_1 -> A -> B (허리 front 유지)
+    # ② LH1_1 -> B 직선 한 번 (허리 front 유지). 이전 A (work 옆) 경유는 뺐다:
+    #    직선이 A 지점에서 벽 쪽 y 가 A 보다 작아 벽에서 같거나 더 멀리 지나간다 (LH1_1 y <= B y 일 때).
     task.extend(head_pitch_pose(move_pitch))
-    task.move_to(a[0] - lh1_x, a[1] - lh1_y, 0.0, timeout_sec=15.0)
-    task.move_to(b[0] - a[0], b[1] - a[1], 0.0, timeout_sec=15.0)
+    _move_base(task, b[0] - lh1_x, b[1] - lh1_y)
     # ③ B 에서 놓기 자세 (place_object(ZS) 단독 Task 와 같은 자세) -> place 이동 -> 놓기
     task.whole_body_joint_absolute(
         torso=(*SEARCH_TORSO_HEIGHT, _torso_yaw_deg('front')),
         right_arm=right_arm, left_arm=left_arm,
         joint_motion=(5.0, 2.0, 3.0),
     )
-    task.move_to(place_x - b[0], place_y - b[1], 0.0, timeout_sec=15.0)
+    _move_base(task, place_x - b[0], place_y - b[1])
     task.extend(place_object('ZS', set_pose=False))
     # ④ 복귀: _door_switch_visit 복귀 부분과 같은 호출 (place -> via -> 자세 -> work)
     task.extend(head_pitch_pose(move_pitch))
@@ -1040,18 +1117,19 @@ def transfer_demo_no_door_open() -> RunnableTaskDefinition:
     task.extend(transfer('LH1_2', 'LH2', start='ZS'))
     return task.build()
 
-# full_demo: 시작 위치가 LH1_1 에서 base 뒤쪽(-x)으로 떨어진 거리 [m]. LH1_1 태그 정렬 한계(0.8 m)보다 작게.
-FULL_DEMO_START_BACK_M = 0.3
+# full_demo: 로봇이 시작하는 장비 (그 장비의 집기/놓기 지점에 서 있다고 본다).
+FULL_DEMO_START_STATION = 'LH2'
 
 def full_demo() -> RunnableTaskDefinition:
-    """허리 왼쪽(벽 방향)으로 돌려 양팔 흔들기 -> 허리 정면 -> base 앞으로 이동해 LH1_1 도착
-    -> transfer_demo_no_door_open. 로봇은 LH1_1 에서 FULL_DEMO_START_BACK_M 뒤에서 시작한다. 빈손으로 시작.
+    """LH2 에서 허리 왼쪽(벽 방향)으로 돌려 양팔 흔들기(인사) -> LH1_1 로 이동 (허리 front + LH1 높이)
+    -> transfer_demo_no_door_open. 로봇은 FULL_DEMO_START_STATION (LH2) 집기/놓기 지점에서 빈손으로 시작한다.
     """
     task = Task('full_demo')
     task.extend(wave_both_arms(torso_yaw_deg=_torso_yaw_deg('left')))
-    task.extend(object_gripping_initial_pose('front'))   # 허리 정면 + 팔 파지 준비 자세
-    task.move_to(FULL_DEMO_START_BACK_M, 0.0, 0.0, timeout_sec=15.0)
-    task.extend(transfer_demo_no_door_open())
+    # LH2 -> LH1_1: 출발 전에 LH1_1 파지 준비 자세(허리 front + LH1 yaml 높이 + 팔)로 돌고 이동한다
+    task.extend(go_to(FULL_DEMO_START_STATION, 'LH1_1'))
+    # 자세는 위 이동에서 이미 잡았으므로 데모의 시작 자세는 건너뛴다
+    task.extend(transfer_demo_no_door_open(start_pose=False))
     return task.build()
 
 def impedance_demo_joint() -> Task:
@@ -1222,7 +1300,8 @@ def build_tasks() -> dict[str, RunnableTaskDefinition]:
         'object_gripping_initial_pose(front)': object_gripping_initial_pose('front'),
         'object_gripping_initial_pose(left)': object_gripping_initial_pose('left'),
         'object_gripping_initial_pose(right)': object_gripping_initial_pose('right'),
-        'object_gripping_initial_pose(ZS)': object_gripping_initial_pose(station='ZS'),  # 팔만 (ZS 전용 왼손 높은 자세)
+        'object_gripping_initial_pose(ZS)': object_gripping_initial_pose(station='ZS', arms_only=True),  # 팔만 (ZS 전용 왼손 높은 자세)
+        'object_gripping_initial_pose(LH1_1)': object_gripping_initial_pose(station='LH1_1'),  # LH1 허리(front, yaml 높이) + 팔
         'search_pose': search_pose(),
         'search_switch_pose': search_switch_pose(),
         'door_handle_grasp_pose': door_handle_grasp_pose(),
@@ -1250,7 +1329,7 @@ def build_tasks() -> dict[str, RunnableTaskDefinition]:
         # --- 6. 데모 ---
         'transfer_demo(LH1_1->ZS, LH1_2->LH2)': transfer_demo(),
         'transfer_demo_no_door_open(LH1_1->ZS, LH1_2->LH2)': transfer_demo_no_door_open(),
-        'full_demo': full_demo(),   # 허리 왼쪽으로 흔들기 -> LH1_1 로 0.3 m 전진 -> transfer_demo_no_door_open
+        'full_demo': full_demo(),   # LH2 에서 인사(양팔 흔들기) -> LH1_1 로 이동 -> transfer_demo_no_door_open
         'lh1_to_lh2_demo(LH1_1->LH1_2)': lh1_to_lh2_demo(),
         'impedance_demo_press': impedance_demo_press(),
         'impedance_demo_joint': impedance_demo_joint(),

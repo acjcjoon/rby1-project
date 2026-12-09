@@ -1860,11 +1860,14 @@ def _validate_station(name: object, station: object) -> None:
             f'Station {name!r} place.head_pitch_deg moved to points.<point>.head_pitch_deg'
         )
     grip_pose = place.get('grip_pose')
-    if grip_pose is not None:   # 선택: 이 장비 place 지점의 파지 준비 자세 팔 관절 (deg)
-        if not isinstance(grip_pose, dict) or not set(grip_pose) <= {'right_arm', 'left_arm'}:
-            raise ValueError(f'Station {name!r} place.grip_pose must map right_arm / left_arm')
-        for arm, joints in grip_pose.items():
-            _finite_list(joints, 7, f'Station {name!r} place.grip_pose.{arm} (7 joints, deg)')
+    if grip_pose is not None:   # 선택: 이 장비 place 지점의 파지 준비 자세 (deg)
+        if not isinstance(grip_pose, dict) or not set(grip_pose) <= {'right_arm', 'left_arm', 'torso_height'}:
+            raise ValueError(
+                f'Station {name!r} place.grip_pose must map right_arm / left_arm / torso_height'
+            )
+        for key, joints in grip_pose.items():
+            count = 5 if key == 'torso_height' else 7
+            _finite_list(joints, count, f'Station {name!r} place.grip_pose.{key} ({count} joints, deg)')
     if 'gripper_open' in place:   # 선택: 집기/놓기 때 그리퍼 여는 정도 (0~1, 1 = 끝까지)
         opening = _yaml_number(place['gripper_open'], f'Station {name!r} place.gripper_open')
         if not 0.0 < opening <= 1.0:
@@ -1923,6 +1926,15 @@ def _validate_station(name: object, station: object) -> None:
             raise ValueError(f'Station {name!r} work.switch.press_depth_m must be positive')
 
 
+def _with_grip_pose(member: object, shared: object) -> object:
+    """slot 에 place.grip_pose 가 없으면 묶음의 grip_pose 를 넣은 사본 (원본 yaml dict 는 그대로)."""
+    if not isinstance(member, dict) or not isinstance(member.get('place'), dict):
+        return member
+    if 'grip_pose' in member['place']:
+        return member
+    return {**member, 'place': {**member['place'], 'grip_pose': shared}}
+
+
 def _expand_station_slots(stations: dict) -> dict:
     """slots 묶음을 개별 장비로 펼친다: LH1: {slots: {1: {...}, 2: {...}}} -> LH1_1, LH1_2.
 
@@ -1931,12 +1943,19 @@ def _expand_station_slots(stations: dict) -> dict:
     expanded: dict = {}
     for name, station in stations.items():
         if isinstance(station, dict) and 'slots' in station:
-            if set(station) != {'slots'}:
-                raise ValueError(f'Station group {name!r} may only contain slots')
+            if not set(station) <= {'slots', 'grip_pose'}:
+                raise ValueError(f'Station group {name!r} may only contain slots and grip_pose')
             slots = station['slots']
             if not isinstance(slots, dict) or not slots:
                 raise ValueError(f'Station group {name!r} slots must be a nonempty mapping')
             members = [(f'{name}_{slot}', member) for slot, member in slots.items()]
+            # 묶음의 grip_pose 는 각 slot 의 place.grip_pose 로 물려준다 (slot 에 따로 있으면 그 값)
+            shared = station.get('grip_pose')
+            if shared is not None:
+                members = [
+                    (member_name, _with_grip_pose(member, shared))
+                    for member_name, member in members
+                ]
         else:
             members = [(name, station)]
         for member_name, member in members:

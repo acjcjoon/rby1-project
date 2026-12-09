@@ -48,7 +48,7 @@ def test_default_locations_turn_then_move(settings_file, start, end, side, y):
     definition = task_source.turn_and_move(start, end)
     expected = Task('expected')
     expected.extend(task_source.object_gripping_initial_pose(side, head_pitch_deg=HEAD_PITCH_DEG['move']))
-    expected.move_to(0.0, y, 0.0, timeout_sec=15.0)
+    expected.move_to(0.0, y, 0.0, timeout_sec=task_source._move_timeout_sec(0.0, y))
     assert definition.name == 'turn_and_move'
     assert definition.commands == expected.build().commands
 
@@ -71,7 +71,7 @@ def test_xy_difference_and_destination_side(settings_file, start, end, expected_
     assert isinstance(commands[1], MoveToStep)
     assert (commands[1].x, commands[1].y) == pytest.approx(expected_xy)
     assert commands[1].yaw == 0.0
-    assert commands[1].timeout_sec == 15.0
+    assert commands[1].timeout_sec == pytest.approx(task_source._move_timeout_sec(*expected_xy))
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
@@ -100,7 +100,7 @@ def test_same_side_skips_both_preparation_poses(
     assert isinstance(commands[1], MoveToStep)
     assert (commands[1].x, commands[1].y) == pytest.approx(expected_xy)
     assert commands[1].yaw == 0.0
-    assert commands[1].timeout_sec == 15.0
+    assert commands[1].timeout_sec == pytest.approx(task_source._move_timeout_sec(*expected_xy))
 
 
 def test_settings_are_reloaded_on_each_call(settings_file):
@@ -111,7 +111,7 @@ def test_settings_are_reloaded_on_each_call(settings_file):
         })), encoding='utf-8')
     commands = task_source.turn_and_move('A', 'B').commands
     assert len(commands) == 2
-    assert commands[1] == MoveToStep(0.1, 0.5, 0.0, 15.0)
+    assert commands[1] == MoveToStep(0.1, 0.5, 0.0, task_source._move_timeout_sec(0.1, 0.5))
 
 
 def test_head_is_set_to_move_angle_before_moving_only(settings_file):
@@ -215,7 +215,7 @@ def test_installed_package_uses_share_config(settings_file, tmp_path, monkeypatc
     definition = task_source.turn_and_move('A', 'B')
     # 장비 위치와 머리 각도를 읽을 때마다 설치 share 경로를 쓴다
     assert calls and set(calls) == {'rby1_planner'}
-    assert definition.commands[1] == MoveToStep(0.0, 0.87, 0.0, 15.0)
+    assert definition.commands[1] == MoveToStep(0.0, 0.87, 0.0, task_source._move_timeout_sec(0.0, 0.87))
 
 
 def test_turn_to_front_uses_gripping_pose_with_head(settings_file):
@@ -268,3 +268,11 @@ def test_fixed_side_is_rejected_for_place_point(settings_file):
     settings_file.write_text(yaml.safe_dump(data), encoding='utf-8')
     with pytest.raises(ValueError, match='cannot be fixed'):
         task_source.turn_and_move('A', 'B')
+
+
+@pytest.mark.parametrize('distance', [0.1, 0.6, 1.5, 2.05, 3.0])
+def test_move_timeout_covers_travel_at_max_velocity(distance):
+    """시간 제한 >= 최고 속도로 가는 시간 + 여유, 최소 15 s (2.05 m 직선이 15 s 에 끊기던 문제)."""
+    timeout = task_source._move_timeout_sec(distance, 0.0)
+    travel = distance / task_source.NAV_MAX_LINEAR_VELOCITY
+    assert timeout >= max(15.0, travel + 5.0)

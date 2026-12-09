@@ -56,7 +56,7 @@ def _at(station, arm, in_place):
         if config['kind'] == 'door_switch' else {}
     )
     task.extend(in_place(tag, arm=arm, gripper_open=gripper_open, **motion))
-    task.extend(task_source.object_gripping_initial_pose(station=station))  # 장비별 grip_pose
+    task.extend(task_source.object_gripping_initial_pose(station=station, arms_only=True))  # 장비별 grip_pose 팔만
     return task.build()
 
 
@@ -147,9 +147,12 @@ def test_go_to_uses_station_entry_points(settings_file):
         task_source.go_to('LH1', 'ZS').commands
         == task_source.turn_and_move('LH1', 'ZS.work').commands
     )
+    # ZS 를 떠날 때는 문 닫기 중 base 이동 (CLOSE_DOOR_BASE_MOVE) 만큼 보정한다
     assert (
         task_source.go_to('ZS', 'LH2').commands
-        == task_source.turn_and_move('ZS.work', 'LH2').commands
+        == task_source.turn_and_move(
+            'ZS.work', 'LH2', start_offset=task_source.CLOSE_DOOR_BASE_MOVE,
+        ).commands
     )
 
 
@@ -168,8 +171,14 @@ def test_door_switch_place_sequence(settings_file):
     (wx, wy), (vx, vy), (px, py) = (zs_points[p]['position'] for p in ('work', 'via', 'place'))
     out = [(round(vx - wx, 3), round(vy - wy, 3)), (round(px - vx, 3), round(py - vy, 3))]
     back = [(-x, -y) for x, y in reversed(out)]
-    # 마지막: 문 닫기 전 손 빼기 사이 base -x 0.15 m, -y 0.05 m
-    assert moves == [(0.0, -0.25), *out, *back, (-0.15, -0.05)]
+    retreat = task_source.SWITCH_RETREAT_BASE_MOVE
+    # 스위치 뒤 base 빼기 -> work -> via 는 그대로 (벽에서 떨어진 채) -> via -> place 에서만 보정
+    last = (round(out[1][0] - retreat[0], 3), round(out[1][1] - retreat[1], 3))
+    # 마지막: 문 닫기 전 손 빼기 사이 base 이동
+    assert moves == [tuple(retreat), out[0], last, *back, tuple(task_source.CLOSE_DOOR_BASE_MOVE)]
+    # 빼기 + 첫 구간 + 보정된 둘째 구간 = 정확히 place (yaml)
+    reached = (wx + retreat[0] + out[0][0] + last[0], wy + retreat[1] + out[0][1] + last[1])
+    assert reached == pytest.approx((px, py))
     put_down = put_down_at('ZS', arm='left_arm').commands
     start = next(i for i in range(len(commands)) if commands[i:i + len(put_down)] == put_down)
     before, after = commands[start - 1], commands[start + len(put_down)]
@@ -228,3 +237,18 @@ def test_real_settings_task_registry_builds():
     tasks = task_source.build_tasks()
     for name in ('transfer_demo(LH1_1->ZS, LH1_2->LH2)', 'pick_at_station(ZS)'):
         assert tasks[name].commands, name
+
+
+def test_leaving_door_switch_station_compensates_close_door_base_move(settings_file):
+    """ZS 문 닫기 중 base 가 CLOSE_DOOR_BASE_MOVE 만큼 움직인 채 끝나므로 떠나는 첫 이동에서 보정한다."""
+    from rby1_planner.task_commands import _load_move_locations, _move_location
+    locations = _load_move_locations()
+    wx, wy, _ = _move_location(locations, 'ZS.work')
+    lx, ly, _ = _move_location(locations, 'LH2')
+    (move,) = [c for c in task_source.go_to('ZS', 'LH2').commands if isinstance(c, MoveToStep)]
+    dx, dy = task_source.CLOSE_DOOR_BASE_MOVE
+    assert (wx + dx + move.x, wy + dy + move.y) == pytest.approx((lx, ly))
+    # plain 장비에서 떠날 때는 보정 없음
+    (plain,) = [c for c in task_source.go_to('LH2', 'LH1').commands if isinstance(c, MoveToStep)]
+    l1x, l1y, _ = _move_location(locations, 'LH1')
+    assert (plain.x, plain.y) == pytest.approx((l1x - lx, l1y - ly))
