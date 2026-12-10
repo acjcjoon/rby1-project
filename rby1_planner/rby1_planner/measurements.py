@@ -261,6 +261,121 @@ class OdometryTracker:
         return delta
 
 
+# ----------------------------------------------------------------------
+# Tag yaw (base heading relative to one tag)
+# ----------------------------------------------------------------------
+# AprilTag pick tags are treated as 180-degree symmetric (see Task yaw_symmetry_deg).
+TAG_YAW_SYMMETRY_DEG = 180.0
+
+
+def fold_angle_deg(angle_deg: float, period_deg: float) -> float:
+    """Fold an angle into [-period/2, period/2)."""
+
+    half = period_deg / 2.0
+    return (float(angle_deg) + half) % period_deg - half
+
+
+def tag_heading_deg(
+    orientation_xyzw: Sequence[float],
+    symmetry_deg: float = TAG_YAW_SYMMETRY_DEG,
+) -> float:
+    """Heading of the tag x-axis in the base XY plane (deg, folded).
+
+    Works for a tag lying flat (z up or down) and for an upright wall tag,
+    because the tag x-axis is horizontal in both. Rotating the base by +d
+    (counter-clockwise) changes this value by -d.
+    """
+
+    x, y, z, w = (float(v) for v in orientation_xyzw)
+    axis_x = 1.0 - 2.0 * (y * y + z * z)
+    axis_y = 2.0 * (x * y + z * w)
+    if math.hypot(axis_x, axis_y) < 0.5:
+        raise ValueError(
+            'tag x-axis is more than 60 deg from horizontal; yaw is undefined'
+        )
+    return fold_angle_deg(math.degrees(math.atan2(axis_y, axis_x)), symmetry_deg)
+
+
+@dataclass(frozen=True)
+class TagYawResult:
+    camera: str
+    tag: str
+    yaw_deg: float
+    std_deg: float
+    sample_count: int
+    symmetry_deg: float
+    position: Tuple[float, float, float]
+
+
+def average_tag_yaw(
+    observations: Sequence[ObjectObservation],
+    *,
+    camera: str,
+    symmetry_deg: float = TAG_YAW_SYMMETRY_DEG,
+    outlier_count: int = 0,
+) -> TagYawResult:
+    """Circular mean of the tag heading over samples, dropping the worst ones."""
+
+    if not observations:
+        raise ValueError('no tag samples were collected')
+    headings = [
+        tag_heading_deg(sample.orientation_xyzw, symmetry_deg)
+        for sample in observations
+    ]
+    scale = 2.0 * math.pi / symmetry_deg
+
+    def circular_mean(values: Sequence[float]) -> float:
+        s = sum(math.sin(v * scale) for v in values)
+        c = sum(math.cos(v * scale) for v in values)
+        return fold_angle_deg(math.atan2(s, c) / scale, symmetry_deg)
+
+    center = circular_mean(headings)
+    trim = min(max(0, int(outlier_count)), len(headings) - 1)
+    order = sorted(
+        range(len(headings)),
+        key=lambda i: abs(fold_angle_deg(headings[i] - center, symmetry_deg)),
+    )
+    kept_index = sorted(order[:len(headings) - trim])
+    kept = [headings[i] for i in kept_index]
+    mean = circular_mean(kept)
+    deviations = [fold_angle_deg(v - mean, symmetry_deg) for v in kept]
+    std = math.sqrt(sum(d * d for d in deviations) / len(deviations))
+    position = tuple(
+        sum(observations[i].position[axis] for i in kept_index) / len(kept_index)
+        for axis in range(3)
+    )
+    return TagYawResult(
+        camera=camera,
+        tag=observations[0].object_id,
+        yaw_deg=mean,
+        std_deg=std,
+        sample_count=len(kept),
+        symmetry_deg=float(symmetry_deg),
+        position=position,  # type: ignore[arg-type]
+    )
+
+
+def yaw_correction_deg(
+    measured_deg: float,
+    target_deg: float,
+    symmetry_deg: float = TAG_YAW_SYMMETRY_DEG,
+) -> float:
+    """Base rotation (deg, + = counter-clockwise) that moves measured to target."""
+
+    return fold_angle_deg(measured_deg - target_deg, symmetry_deg)
+
+
+def format_tag_yaw(result: TagYawResult) -> str:
+    px, py, pz = result.position
+    return '\n'.join((
+        f'{result.tag} yaw in base  (camera {result.camera}, '
+        f'{result.sample_count} samples)',
+        f'  yaw  = {result.yaw_deg:+.2f} deg  (std {result.std_deg:.2f} deg, '
+        f'{result.symmetry_deg:.0f} deg symmetric)',
+        f'  tag  = [{px:+.4f}, {py:+.4f}, {pz:+.4f}] m (base)',
+    ))
+
+
 def format_tag_result(result: TagRelativeResult) -> str:
     x, y, z = result.xyz
     roll, pitch, yaw = result.rpy_deg
@@ -294,11 +409,18 @@ def format_odometry_delta(delta: OdometryDelta) -> str:
 __all__ = [
     'OdometryDelta',
     'OdometryTracker',
+    'TAG_YAW_SYMMETRY_DEG',
     'TagRelativeResult',
+    'TagYawResult',
     'average_relative_pose',
+    'average_tag_yaw',
+    'fold_angle_deg',
     'format_odometry_delta',
     'format_tag_result',
+    'format_tag_yaw',
     'parse_tag_name',
     'relative_pose',
+    'tag_heading_deg',
+    'yaw_correction_deg',
     'yaw_from_quaternion',
 ]

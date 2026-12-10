@@ -6,7 +6,11 @@ import pytest
 from rby1_planner.measurements import (
     OdometryTracker,
     average_relative_pose,
+    average_tag_yaw,
+    fold_angle_deg,
     parse_tag_name,
+    tag_heading_deg,
+    yaw_correction_deg,
 )
 from rby1_planner.observation import ObjectObservation, rpy_deg_to_quaternion
 from test_vision_manager import _manager
@@ -130,3 +134,54 @@ def test_measurement_hold_blocks_off_mode():
     manager.set_mode('off')
     with pytest.raises(RuntimeError):
         manager.hold('measurements', 'd405_left')
+
+
+# --- Tag yaw -------------------------------------------------------------
+
+@pytest.mark.parametrize('angle, expected', [
+    (0.0, 0.0), (89.0, 89.0), (91.0, -89.0), (-91.0, 89.0), (180.0, 0.0),
+    (90.0, -90.0),
+])
+def test_fold_angle_180(angle, expected):
+    assert fold_angle_deg(angle, 180.0) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('rpy, expected', [
+    ((0.0, 0.0, 3.0), 3.0),        # flat, z up
+    ((180.0, 0.0, 3.0), 3.0),      # flat, z down (seen from above)
+    ((180.0, 0.0, 183.0), 3.0),    # 180 deg symmetric
+    ((90.0, 0.0, -2.0), -2.0),     # upright wall tag
+])
+def test_tag_heading_uses_tag_x_axis_in_base_plane(rpy, expected):
+    q = rpy_deg_to_quaternion(rpy)
+    assert tag_heading_deg(q) == pytest.approx(expected, abs=1e-9)
+
+
+def test_tag_heading_rejects_vertical_x_axis():
+    with pytest.raises(ValueError):
+        tag_heading_deg(rpy_deg_to_quaternion((0.0, 80.0, 0.0)))
+
+
+def test_average_tag_yaw_wraps_and_trims_outliers():
+    # Samples straddle the +-90 deg fold; one is far off.
+    yaws = [89.5, -89.5, 89.8, -89.8, 90.0, 89.6, -89.6, 89.9, 60.0]
+    samples = [
+        _obs('tag_11', (0.5, 0.1, 0.8), (180.0, 0.0, yaw), index)
+        for index, yaw in enumerate(yaws)
+    ]
+    result = average_tag_yaw(samples, camera='d405_left', outlier_count=1)
+    assert abs(fold_angle_deg(result.yaw_deg - 90.0, 180.0)) < 0.2
+    assert result.std_deg < 0.5
+    assert result.sample_count == 8
+    assert result.tag == 'tag_11'
+
+
+def test_yaw_correction_rotates_base_by_measured_minus_target():
+    # Tag heading in base = world tag yaw - base yaw: rotating the base by +d
+    # (CCW) lowers the measured heading by d.
+    assert yaw_correction_deg(2.0, 0.0) == pytest.approx(2.0)
+    assert yaw_correction_deg(-1.5, 0.5) == pytest.approx(-2.0)
+    assert yaw_correction_deg(89.0, -89.0) == pytest.approx(-2.0)  # via the fold
+    measured, target = 3.2, 1.0
+    after = fold_angle_deg(measured - yaw_correction_deg(measured, target), 180.0)
+    assert after == pytest.approx(target)

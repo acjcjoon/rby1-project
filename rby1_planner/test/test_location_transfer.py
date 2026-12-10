@@ -243,6 +243,26 @@ def test_real_settings_task_registry_builds():
         assert tasks[name].commands, name
 
 
+def test_measurement_ready_pose_aligns_then_hovers_without_gripping():
+    tasks = task_source.build_tasks()
+    ready = tasks['measurement_ready_pose(LH1_1)'].commands
+    align = tasks['align_at_station(LH1_1)'].commands
+    assert ready[:len(align)] == align
+    hover = ready[-1]
+    assert hover.object_id == task_source._load_location_tag_id('LH1_1.place')
+    assert hover.group == task_source.TRANSFER_ARM
+    approach, contact, _ = task_source._pick_place_offsets()
+    offset = task_source._load_tag_approach_offset(hover.object_id)
+    expected = tuple(a + o for a, o in zip(approach, offset))
+    assert hover.object_to_end_effector_position == pytest.approx(expected)
+    # No gripper, contact or lift after the hover.
+    kinds = [getattr(step, 'kind', None) for step in ready]
+    assert not any(
+        kind is not None and 'gripper' in kind.value for kind in kinds
+    )
+    assert len(ready) == len(align) + 2
+
+
 def test_leaving_door_switch_station_compensates_close_door_base_move(settings_file):
     """ZS 문 닫기 중 base 가 CLOSE_DOOR_BASE_MOVE 만큼 움직인 채 끝나므로 떠나는 첫 이동에서 보정한다."""
     from rby1_planner.task_commands import _load_move_locations, _move_location

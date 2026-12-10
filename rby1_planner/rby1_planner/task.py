@@ -894,6 +894,33 @@ def align_at_station(station: str, *, set_torso: bool = True) -> RunnableTaskDef
     task.extend(align_base_to_tag(_load_location_tag_id(ref), arm=TRANSFER_ARM))
     return task.build()
 
+def measurement_ready_pose(station: str = 'LH1_1') -> RunnableTaskDefinition:
+    """yaw 측정 준비 (Measurements 탭 'Measurement Ready Pose' 버튼, Scenario 에서도 실행 가능).
+
+    align_at_station 과 같이 파지 준비 자세 -> 머리 pitch -> D435 로 태그 보고 base x/y 정렬 후,
+    손목 카메라로 태그를 보고 왼손을 집기 접근 지점(태그 위, pick_up_object_in_place 와 같은 높이)
+    으로 올리고 멈춘다. 그리퍼 열기 / 접촉 / 집기 없음.
+    """
+    ref = f"{station}.{_load_station(station)['place']['point']}"
+    tag = _load_location_tag_id(ref)
+    approach_offset, _, _ = _pick_place_offsets()
+    approach = tuple(
+        value + offset for value, offset in zip(approach_offset, _load_tag_approach_offset(tag))
+    )
+    task = Task(f'measurement_ready_pose({station})')
+    task.extend(align_at_station(station))
+    task.delay(500)
+    task.camera_linear_absolute(   # move_hand_to_tag 의 접근 단계와 같다 (접촉 단계 없음)
+        TRANSFER_ARM, tag, PICK_APPROACH_MOTION,
+        detection_timeout_sec=3.0,
+        yaw_only=True,
+        yaw_symmetry_deg=180.0,
+        log_target_and_actual=True,
+        object_to_end_effector_position=approach,
+        object_to_end_effector_orientation_xyzw=(0.0, 0.0, 0.0, 1.0),
+    )
+    return task.build()
+
 def _pick_or_place(
     station: str,
     action: str,
@@ -1328,6 +1355,8 @@ def build_tasks() -> dict[str, RunnableTaskDefinition]:
         'align_at_station(LH1_1)': align_at_station('LH1_1'),
         'align_at_station(LH2)': align_at_station('LH2'),
         'align_at_station(ZS)': align_at_station('ZS'),
+        # yaw 측정 준비: base 정렬 -> 왼손을 태그 위로 올리고 멈춤 (Measurements 탭 버튼도 이걸 실행)
+        'measurement_ready_pose(LH1_1)': measurement_ready_pose('LH1_1'),
         'pick_at_station(ZS)': pick_at_station('ZS'),
         'place_at_station(ZS)': place_at_station('ZS'),
         'pick_object(ZS)': pick_object('ZS'),     # 집기 지점에서 집기만: 자세 -> 머리 -> 태그 정렬 -> 집기 -> 준비 자세
@@ -1367,7 +1396,7 @@ __all__ = [
     'open_door', 'open_door_at_work', 'close_door_at_work', 'switch_and_close_door', 'push_switch',
     'move_hand_from_door_to_switch', 'close_door',
     # 4. 장비 단위 / 5. 운반
-    'go_to', 'align_at_station', 'pick_at_station', 'place_at_station', 'pick_object', 'place_object', 'transfer', 'transfer_demo', 'lh1_to_lh2_demo', 'transfer_demo_no_door_open', 'full_demo',
+    'go_to', 'align_at_station', 'measurement_ready_pose', 'pick_at_station', 'place_at_station', 'pick_object', 'place_object', 'transfer', 'transfer_demo', 'lh1_to_lh2_demo', 'transfer_demo_no_door_open', 'full_demo',
     # 6. 데모
     'impedance_demo_press', 'impedance_demo_joint', 'wave_both_arms',
     # 8. VSLAM
