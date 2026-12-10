@@ -1,13 +1,12 @@
-"""Measurements tab: tag-to-tag relative pose, base odometry delta, tag yaw.
+"""Measurements tab: tag-to-tag pose, base odometry delta, tag-to-base pose, yaw align.
 
-The tag-to-tag and odometry measurements never command the robot: the tag
-measurement only keeps the chosen camera's AprilTag detection running while it
-samples; the odometry measurement only reads ``/rby1/odom``.
+The measurements never command the robot: the tag measurements only keep the
+chosen camera's AprilTag detection running while they sample; the odometry
+measurement only reads ``/rby1/odom``.
 
-The tag-yaw row does move the robot, always through the planner TaskRunner
-(so Stop, stream handling and the one-Task-at-a-time rule are the usual ones):
-``Measurement Ready Pose`` runs the ``measurement_ready_pose`` Task from
-task.py, and ``Align`` runs a one-step in-place base rotation.
+Only ``Align`` moves the robot, through the planner TaskRunner (so Stop,
+stream handling and the one-Task-at-a-time rule are the usual ones): it runs a
+one-step in-place base rotation.
 
 Results are appended to CSV files under ``~/rby1_measurements/``.
 """
@@ -23,14 +22,16 @@ from typing import Callable, List, Optional, Tuple
 from .camera import ObservationUnavailable
 from .measurements import (
     OdometryDelta,
+    TagBaseResult,
     TagRelativeResult,
     TagYawResult,
     average_relative_pose,
+    average_tag_in_base,
     average_tag_yaw,
     fold_angle_deg,
     format_odometry_delta,
+    format_tag_base,
     format_tag_result,
-    format_tag_yaw,
     parse_tag_name,
     yaw_correction_deg,
 )
@@ -53,7 +54,6 @@ from .qt_compat import (
 from .scenario_ui import ScenarioPanel
 from .task_commands import Task
 from .task_lifecycle import TaskRunStatus
-from .task_registry import load_tasks_from_source
 
 
 CAMERA_CHOICES = (
@@ -75,12 +75,11 @@ TAG_PAIR_MAX_SKEW_NS = 60_000_000
 VISION_START_TIMEOUT_SEC = 15.0
 ODOM_STALE_SEC = 1.0
 
-# --- Tag yaw detect / align ------------------------------------------------
-# Task in task.py run by the 'Measurement Ready Pose' button.
-READY_TASK_NAME = 'measurement_ready_pose(LH1_1)'
-YAW_DEFAULT_CAMERA = 'd405_left'
+# --- Tag-to-base pose / yaw align ------------------------------------------
+YAW_DEFAULT_CAMERA = 'd435'
 YAW_DEFAULT_TAG = 'tag11'
 YAW_VISION_OWNER = 'measurements_yaw'
+BASE_CSV = 'tag_base.csv'
 YAW_CSV = 'tag_yaw.csv'
 YAW_SAMPLE_COUNT = 20
 YAW_OUTLIER_COUNT = 2
@@ -134,8 +133,9 @@ class MeasurementsPanel(QWidget):
         self._tag_pairs: List[Tuple[ObjectObservation, ObjectObservation]] = []
         self._tag_seen: set = set()
 
-        # Tag yaw sampling: idle -> starting -> sampling. _yaw_job says what
-        # the samples are for: 'detect', 'align_measure' or 'align_verify'.
+        # Single-tag sampling: idle -> starting -> sampling. _yaw_job says what
+        # the samples are for: 'detect' (Tag-to-Base Pose), 'align_measure' or
+        # 'align_verify'.
         self.runner = getattr(backend, 'task_runner', None)
         self._yaw_state = 'idle'
         self._yaw_job = ''
@@ -267,7 +267,7 @@ class MeasurementsPanel(QWidget):
         odom_layout.addWidget(self.odom_result_view, 1)
         top.addWidget(odom_group, 1)
 
-        # --- 3. Tag yaw detect / align ---------------------------------------
+        # --- 3. Tag-to-base pose / yaw align --------------------------------
         yaw_row = QHBoxLayout()
         yaw_row.setSpacing(8)
         root.addLayout(yaw_row, 3)
@@ -286,7 +286,7 @@ class MeasurementsPanel(QWidget):
         self._update_yaw_buttons()
 
     def _build_yaw_detect(self, row: QHBoxLayout) -> None:
-        group = QGroupBox('Tag Yaw Detect')
+        group = QGroupBox('Tag-to-Base Pose')
         layout = QVBoxLayout(group)
         grid = QGridLayout()
         self.yaw_camera_combo = QComboBox()
@@ -306,27 +306,24 @@ class MeasurementsPanel(QWidget):
         layout.addLayout(grid)
 
         buttons = QHBoxLayout()
-        self.ready_pose_button = QPushButton('Measurement Ready Pose')
-        self.ready_pose_button.setToolTip(
-            f'Run Task {READY_TASK_NAME}: pose -> D435 base x/y align -> '
-            'left hand over the tag (no gripper, no contact).'
-        )
-        self.ready_pose_button.clicked.connect(self._start_ready_pose)
-        self.yaw_detect_button = QPushButton('Detect')
+        self.yaw_detect_button = QPushButton('Measure')
         self.yaw_detect_button.clicked.connect(self._start_detect)
         self.yaw_cancel_button = QPushButton('Cancel')
         self.yaw_cancel_button.clicked.connect(
-            lambda: self._stop_yaw('Yaw measurement cancelled', 'warning')
+            lambda: self._stop_yaw('Tag measurement cancelled', 'warning')
         )
-        buttons.addWidget(self.ready_pose_button, 3)
+        self.yaw_copy_button = QPushButton('Copy')
+        self.yaw_copy_button.clicked.connect(
+            lambda: self._copy(self.yaw_result_view)
+        )
         buttons.addWidget(self.yaw_detect_button, 2)
         buttons.addWidget(self.yaw_cancel_button, 1)
+        buttons.addWidget(self.yaw_copy_button, 1)
         layout.addLayout(buttons)
 
         self.yaw_status_label = QLabel(
-            '1) Measurement Ready Pose puts the left hand over the tag. '
-            '2) Detect measures the tag yaw in the base frame '
-            '(robot does not move).'
+            'The tag must be visible to the selected camera. '
+            'Keep the robot still while sampling.'
         )
         self.yaw_status_label.setObjectName('secondaryNote')
         self.yaw_status_label.setWordWrap(True)
@@ -347,7 +344,8 @@ class MeasurementsPanel(QWidget):
         self.yaw_target_spin.setSuffix(' deg')
         self.yaw_use_detected_button = QPushButton('Use detected')
         self.yaw_use_detected_button.setToolTip(
-            'Copy the last detected yaw into Target yaw.'
+            'Copy the heading from the last Tag-to-Base measurement '
+            'into Target yaw.'
         )
         self.yaw_use_detected_button.clicked.connect(self._use_detected_yaw)
         target_row.addWidget(QLabel('Target yaw'))
@@ -368,7 +366,7 @@ class MeasurementsPanel(QWidget):
             'Align: measure -> rotate the base in place by the difference '
             f'(max {YAW_ALIGN_MAX_DEG:.0f} deg) -> measure again. '
             f'Navigation stops within {NAV_YAW_TOLERANCE_DEG:.0f} deg. '
-            'Run Measurement Ready Pose again afterwards to re-center x/y.'
+            'Uses the camera and tag set on the left.'
         )
         self.align_status_label.setObjectName('secondaryNote')
         self.align_status_label.setWordWrap(True)
@@ -683,7 +681,7 @@ class MeasurementsPanel(QWidget):
             self._release_yaw_camera()
 
     # ------------------------------------------------------------------
-    # Tag yaw: Tasks started from this panel
+    # Yaw align: the base rotation Task started from this panel
     # ------------------------------------------------------------------
     def _hook_runner_finished(self) -> None:
         if self.runner is None:
@@ -741,51 +739,17 @@ class MeasurementsPanel(QWidget):
         name = self._own_task
         self._own_task = ''
         self._own_task_result = None
-        succeeded = status is TaskRunStatus.SUCCEEDED
-        if name == YAW_ALIGN_TASK_NAME:
-            if not succeeded:
-                self._fail_yaw(f'base rotation did not finish: {message}')
-                return
-            self._align_state = 'settling'
-            self._align_settle_until = time.monotonic() + YAW_SETTLE_SEC
-            self.align_status_label.setText('Rotation done; re-measuring...')
-        else:
-            text = (
-                f'{name}: done. Now press Detect.' if succeeded
-                else f'{name}: {status.value if status else "ended"} - {message}'
-            )
-            self.yaw_status_label.setText(text)
-            self._log('info' if succeeded else 'warning', text)
-
-    def _start_ready_pose(self) -> None:
-        if self._yaw_busy():
+        if name != YAW_ALIGN_TASK_NAME:
             return
-        try:
-            task = load_tasks_from_source().get(READY_TASK_NAME)
-        except Exception as exc:
-            self._log('error', f'task.py load failed: {exc}')
+        if status is not TaskRunStatus.SUCCEEDED:
+            self._fail_yaw(f'base rotation did not finish: {message}')
             return
-        if task is None:
-            self._log('error', f'Task {READY_TASK_NAME!r} is not registered')
-            return
-        # Measure the tag/camera the Task's hand step uses.
-        hand_steps = [
-            step for step in task.commands
-            if getattr(step, 'object_id', None)
-            and getattr(step, 'camera_source', None)
-        ]
-        if hand_steps:
-            last = hand_steps[-1]
-            self.yaw_tag_edit.setText(str(last.object_id).replace('_', ''))
-            index = self.yaw_camera_combo.findData(last.camera_source)
-            if index >= 0:
-                self.yaw_camera_combo.setCurrentIndex(index)
-        if self._start_own_task(task):
-            self.yaw_status_label.setText(f'Running {READY_TASK_NAME}...')
-            self._log('info', f'started {READY_TASK_NAME}')
+        self._align_state = 'settling'
+        self._align_settle_until = time.monotonic() + YAW_SETTLE_SEC
+        self.align_status_label.setText('Rotation done; re-measuring...')
 
     # ------------------------------------------------------------------
-    # Tag yaw: sampling
+    # Tag-to-base pose / yaw: single-tag sampling
     # ------------------------------------------------------------------
     def _yaw_busy(self) -> bool:
         return (
@@ -798,7 +762,6 @@ class MeasurementsPanel(QWidget):
         busy = self._yaw_busy()
         runner_busy = self._runner_active()
         idle = not busy and not runner_busy
-        self.ready_pose_button.setEnabled(idle)
         self.yaw_detect_button.setEnabled(idle)
         self.yaw_align_button.setEnabled(idle)
         self.yaw_cancel_button.setEnabled(
@@ -874,14 +837,23 @@ class MeasurementsPanel(QWidget):
                     f'only {count} samples of {tag} in '
                     f'{YAW_SAMPLING_TIMEOUT_SEC:.0f} s ({reason})'
                 )
-        result = average_tag_yaw(
-            self._yaw_samples,
-            camera=camera,
-            outlier_count=min(YAW_OUTLIER_COUNT, count - 1),
-        )
         job = self._yaw_job
+        outliers = min(YAW_OUTLIER_COUNT, count - 1)
+        if job == 'detect':
+            result = average_tag_in_base(
+                self._yaw_samples, camera=camera, outlier_count=outliers,
+            )
+            self._release_yaw_camera()
+            self._detect_done(result)
+            return
+        result = average_tag_yaw(
+            self._yaw_samples, camera=camera, outlier_count=outliers,
+        )
         self._release_yaw_camera()
-        self._yaw_done(job, result)
+        if job == 'align_measure':
+            self._align_rotate(result)
+        elif job == 'align_verify':
+            self._align_finish(result)
 
     def _release_yaw_camera(self) -> None:
         if self.vision is not None:
@@ -913,22 +885,48 @@ class MeasurementsPanel(QWidget):
             self.yaw_status_label.setText(f'Failed: {message}')
             self._log('error', f'yaw measurement failed: {message}')
 
-    def _yaw_done(self, job: str, result: TagYawResult) -> None:
-        self._last_yaw = result
-        text = format_tag_yaw(result)
-        if job == 'detect':
-            self.yaw_result_view.setPlainText(text)
-            self.yaw_status_label.setText(
-                f'Done: yaw = {result.yaw_deg:+.2f} deg '
-                f'(std {result.std_deg:.2f}, {result.sample_count} samples)'
+    def _detect_done(self, result: TagBaseResult) -> None:
+        if result.heading is not None:
+            self._last_yaw = result.heading
+        text = format_tag_base(result)
+        self.yaw_result_view.setPlainText(text)
+        heading = (
+            f', heading {result.heading.yaw_deg:+.2f} deg'
+            if result.heading is not None else ''
+        )
+        self.yaw_status_label.setText(
+            f'Done: |d| = {result.distance:.4f} m{heading} '
+            f'({result.sample_count} samples)'
+        )
+        self._history(text)
+        self._save_base(result)
+        self._log('info', text.replace('\n', ' |'))
+
+    def _save_base(self, result: TagBaseResult) -> None:
+        heading = result.heading
+        try:
+            path = _append_csv(
+                BASE_CSV,
+                ['time', 'camera', 'tag', 'x_m', 'y_m', 'z_m',
+                 'roll_deg', 'pitch_deg', 'yaw_deg', 'distance_m',
+                 'heading_deg', 'heading_std_deg',
+                 'base_in_tag_x_m', 'base_in_tag_y_m', 'base_in_tag_z_m',
+                 'std_x_m', 'std_y_m', 'std_z_m', 'samples'],
+                [datetime.now().isoformat(timespec='seconds'),
+                 result.camera, result.tag,
+                 *(f'{v:.5f}' for v in result.xyz),
+                 *(f'{v:.3f}' for v in result.rpy_deg),
+                 f'{result.distance:.5f}',
+                 '' if heading is None else f'{heading.yaw_deg:.3f}',
+                 '' if heading is None else f'{heading.std_deg:.3f}',
+                 *(f'{v:.5f}' for v in result.base_in_tag_xyz),
+                 *(f'{v:.5f}' for v in result.xyz_std),
+                 result.sample_count],
             )
-            self._history(text)
-            self._save_yaw('detect', result)
-            self._log('info', text.replace('\n', ' |'))
-        elif job == 'align_measure':
-            self._align_rotate(result)
-        elif job == 'align_verify':
-            self._align_finish(result)
+        except OSError as exc:
+            self._log('warning', f'CSV not written: {exc}')
+            return
+        self._log('info', f'saved to {path}')
 
     # ------------------------------------------------------------------
     # Tag yaw: align
@@ -1012,10 +1010,7 @@ class MeasurementsPanel(QWidget):
         ]
         text = '\n'.join(line for line in lines if line)
         self.align_result_view.setPlainText(text)
-        self.align_status_label.setText(
-            f'Done: residual {residual:+.2f} deg. Run Measurement Ready Pose '
-            'again to re-center x/y over the tag.'
-        )
+        self.align_status_label.setText(f'Done: residual {residual:+.2f} deg.')
         self._history(f'Yaw align {after.tag}\n{text}')
         self._save_yaw(
             'align_after', after,
@@ -1025,14 +1020,10 @@ class MeasurementsPanel(QWidget):
 
     def _stop_yaw_motion(self) -> None:
         if self._own_task and self.runner is not None:
-            name = self._own_task
             # Clear first so the CANCELED result is not reported as a failure.
             self._own_task = ''
             self._own_task_result = None
             self.runner.stop('Stopped from Measurements tab')
-            if name != YAW_ALIGN_TASK_NAME:
-                self.yaw_status_label.setText(f'{name} stopped.')
-                self._log('warning', f'{name} stopped by operator')
         if self._yaw_state != 'idle':
             self._release_yaw_camera()
         if self._align_state != 'idle':
@@ -1048,7 +1039,6 @@ class MeasurementsPanel(QWidget):
         correction: Optional[float] = None,
         residual: Optional[float] = None,
     ) -> None:
-        aligning = kind != 'detect'
         fmt = lambda value: '' if value is None else f'{value:.3f}'  # noqa: E731
         try:
             path = _append_csv(
@@ -1060,7 +1050,7 @@ class MeasurementsPanel(QWidget):
                  result.camera, result.tag,
                  f'{result.yaw_deg:.3f}', f'{result.std_deg:.3f}',
                  result.sample_count,
-                 fmt(self._align_target if aligning else None),
+                 fmt(self._align_target),
                  fmt(correction), fmt(residual),
                  *(f'{v:.5f}' for v in result.position)],
             )

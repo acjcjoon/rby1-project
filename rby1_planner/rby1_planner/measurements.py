@@ -5,6 +5,10 @@ Tag-to-tag relative pose
     so ``T_tag1_tag2 = inv(T_base_tag1) * T_base_tag2`` is independent of the
     base->camera chain as long as the robot holds still while sampling.
 
+Tag in base
+    One tag's pose in the ``base`` frame (and the base origin in the tag
+    frame); its heading is what the Yaw Align box rotates to.
+
 Base odometry delta
     Wheel odometry increments are composed between Start and Finish. A single
     sample jump larger than a physical limit (driver restart / odom reset) is
@@ -376,6 +380,95 @@ def format_tag_yaw(result: TagYawResult) -> str:
     ))
 
 
+# ----------------------------------------------------------------------
+# One tag relative to the base
+# ----------------------------------------------------------------------
+@dataclass(frozen=True)
+class TagBaseResult:
+    """One tag's pose in the base frame, averaged over ``sample_count`` frames."""
+
+    camera: str
+    tag: str
+    xyz: Tuple[float, float, float]
+    rpy_deg: Tuple[float, float, float]
+    distance: float
+    xyz_std: Tuple[float, float, float]
+    sample_count: int
+    # The base origin expressed in the tag frame (inverse of the above).
+    base_in_tag_xyz: Tuple[float, float, float]
+    # Tag x-axis heading in the base XY plane (the value Yaw Align uses);
+    # None when the tag x-axis is not near horizontal.
+    heading: Optional[TagYawResult]
+
+
+def average_tag_in_base(
+    observations: Sequence[ObjectObservation],
+    *,
+    camera: str,
+    outlier_count: int = 0,
+    symmetry_deg: float = TAG_YAW_SYMMETRY_DEG,
+) -> TagBaseResult:
+    """Average one tag's base-frame pose with outlier trimming."""
+
+    if not observations:
+        raise ValueError('no tag samples were collected')
+    trim = min(max(0, int(outlier_count)), len(observations) - 1)
+    mean = average_observations(observations, outlier_count=trim)
+    xyz = tuple(float(v) for v in mean.position)
+    xyz_std = tuple(
+        pstdev(sample.position[axis] for sample in observations)
+        if len(observations) > 1 else 0.0
+        for axis in range(3)
+    )
+    base_in_tag, _ = invert_pose(mean.position, mean.orientation_xyzw)
+    try:
+        heading: Optional[TagYawResult] = average_tag_yaw(
+            observations,
+            camera=camera,
+            symmetry_deg=symmetry_deg,
+            outlier_count=trim,
+        )
+    except ValueError:
+        heading = None
+    return TagBaseResult(
+        camera=camera,
+        tag=observations[0].object_id,
+        xyz=xyz,  # type: ignore[arg-type]
+        rpy_deg=quaternion_to_rpy_deg(mean.orientation_xyzw),
+        distance=math.sqrt(sum(v * v for v in xyz)),
+        xyz_std=xyz_std,  # type: ignore[arg-type]
+        sample_count=len(observations) - trim,
+        base_in_tag_xyz=tuple(float(v) for v in base_in_tag),  # type: ignore[arg-type]
+        heading=heading,
+    )
+
+
+def format_tag_base(result: TagBaseResult) -> str:
+    x, y, z = result.xyz
+    roll, pitch, yaw = result.rpy_deg
+    sx, sy, sz = result.xyz_std
+    bx, by, bz = result.base_in_tag_xyz
+    if result.heading is None:
+        heading = '  heading = n/a (tag x-axis not horizontal)'
+    else:
+        heading = (
+            f'  heading = {result.heading.yaw_deg:+.2f} deg  '
+            f'(tag x-axis in base XY, std {result.heading.std_deg:.2f} deg, '
+            f'{result.heading.symmetry_deg:.0f} deg symmetric)'
+        )
+    return '\n'.join((
+        f'{result.tag} in base frame  (camera {result.camera}, '
+        f'{result.sample_count} samples)',
+        f'  xyz  = [{x:+.4f}, {y:+.4f}, {z:+.4f}] m',
+        f'  rpy  = [{roll:+.2f}, {pitch:+.2f}, {yaw:+.2f}] deg',
+        f'  |d|  = {result.distance:.4f} m',
+        f'  std  = [{sx * 1000:.1f}, {sy * 1000:.1f}, {sz * 1000:.1f}] mm',
+        heading,
+        f'  base origin in {result.tag} frame = '
+        f'[{bx:+.4f}, {by:+.4f}, {bz:+.4f}] m',
+    ))
+
+
 def format_tag_result(result: TagRelativeResult) -> str:
     x, y, z = result.xyz
     roll, pitch, yaw = result.rpy_deg
@@ -410,12 +503,15 @@ __all__ = [
     'OdometryDelta',
     'OdometryTracker',
     'TAG_YAW_SYMMETRY_DEG',
+    'TagBaseResult',
     'TagRelativeResult',
     'TagYawResult',
     'average_relative_pose',
+    'average_tag_in_base',
     'average_tag_yaw',
     'fold_angle_deg',
     'format_odometry_delta',
+    'format_tag_base',
     'format_tag_result',
     'format_tag_yaw',
     'parse_tag_name',

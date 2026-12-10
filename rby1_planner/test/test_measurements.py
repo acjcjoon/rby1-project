@@ -6,8 +6,10 @@ import pytest
 from rby1_planner.measurements import (
     OdometryTracker,
     average_relative_pose,
+    average_tag_in_base,
     average_tag_yaw,
     fold_angle_deg,
+    format_tag_base,
     parse_tag_name,
     tag_heading_deg,
     yaw_correction_deg,
@@ -185,3 +187,30 @@ def test_yaw_correction_rotates_base_by_measured_minus_target():
     measured, target = 3.2, 1.0
     after = fold_angle_deg(measured - yaw_correction_deg(measured, target), 180.0)
     assert after == pytest.approx(target)
+
+
+# --- Tag in base ---------------------------------------------------------
+
+def test_average_tag_in_base_gives_pose_heading_and_inverse():
+    # Flat tag (z down) 0.5 m ahead, 0.2 m left, yawed 90 deg; one outlier.
+    samples = [
+        _obs('tag_11', (0.5 + 0.001 * (i % 2), 0.2, 0.8), (180.0, 0.0, 90.0), i)
+        for i in range(6)
+    ] + [_obs('tag_11', (0.7, 0.2, 0.8), (180.0, 0.0, 90.0), 9)]
+    result = average_tag_in_base(samples, camera='d435', outlier_count=1)
+    assert result.sample_count == 6
+    assert result.xyz == pytest.approx((0.5005, 0.2, 0.8), abs=1e-6)
+    assert result.distance == pytest.approx(math.sqrt(0.5005**2 + 0.04 + 0.64))
+    assert result.heading is not None
+    assert abs(fold_angle_deg(result.heading.yaw_deg - 90.0, 180.0)) < 1e-6
+    # Tag axes in base: x -> +y, y -> +x (roll 180), z -> -z.
+    # Base origin in tag frame = -R^T p = (-0.2, -0.5005, 0.8).
+    assert result.base_in_tag_xyz == pytest.approx((-0.2, -0.5005, 0.8), abs=1e-6)
+    assert 'tag_11 in base frame' in format_tag_base(result)
+
+
+def test_average_tag_in_base_heading_none_for_vertical_x_axis():
+    samples = [_obs('tag_3', (0.4, 0.0, 1.0), (0.0, 80.0, 0.0), i) for i in range(3)]
+    result = average_tag_in_base(samples, camera='d435')
+    assert result.heading is None
+    assert 'n/a' in format_tag_base(result)

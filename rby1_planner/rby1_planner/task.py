@@ -1133,7 +1133,7 @@ def transfer_demo_no_door_open(*, start_pose: bool = True) -> RunnableTaskDefini
     task.whole_body_joint_absolute(
         torso=(*SEARCH_TORSO_HEIGHT, _torso_yaw_deg('front')),
         right_arm=right_arm, left_arm=left_arm,
-        joint_motion=(3.0, 2.0, 3.0),
+        joint_motion=(1.0, 2.0, 3.0),
     )
     _move_base(task, place_x - b[0], place_y - b[1])
     task.extend(place_object('ZS', set_pose=False))
