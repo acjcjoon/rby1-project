@@ -176,7 +176,7 @@ def object_gripping_initial_pose(
       torso 를 안 주면 허리 방향은 그 장비 집기/놓기 지점의 side (예: LH1 = front).
       arms_only=True 면 허리는 움직이지 않는다 (팔만).
     torso_height: 주면 허리 높이(torso_0~4)를 이 값으로 (station/기본값 대신).
-    joint_motion: [최소 시간 s, 속도, 가속도]. 생략 시 팔만 (1.5, 2.0, 3.0), 허리 포함 (5.0, 2.0, 3.0).
+    joint_motion: [최소 시간 s, 속도, 가속도]. 생략 시 팔만 (1.0, 2.0, 3.0), 허리 포함 (1.5, 2.0, 3.0).
     head_pitch_deg: 주면 머리 pitch 도 같은 스텝에서 같이 맞춘다
     (머리 속도/가속도는 control 이 머리 상한으로 낮춘다).
     """
@@ -189,7 +189,7 @@ def object_gripping_initial_pose(
     if arms_only:
         side = None
     if joint_motion is None:
-        joint_motion = (1.5, 2.0, 3.0) if side is None else (5.0, 2.0, 3.0)
+        joint_motion = (1.0, 2.0, 3.0) if side is None else (1.5, 2.0, 3.0)
 
     # 이름: object_gripping_initial_pose / (front) / (ZS) / (front,ZS)  — Scenario 등록 키와 같아야 한다
     args = [a for a in (torso, station) if a is not None]
@@ -212,7 +212,7 @@ def pose_before_base_movement(side: str) -> Task:
     """door_switch 작업 위치로 들어가기 전 자세: 허리 side + 오른팔을 스위치 탐색에 방해되지 않게.
 
     side: 허리 방향 (front / left / right) = 들어갈 작업 위치(work)의 side.
-    직전 허리 방향이 다르면(경유 지점이 fixed) 이 스텝에서 허리도 돌므로 5 s.
+    직전 허리 방향이 다르면(경유 지점이 fixed) 이 스텝에서 허리도 돈다.
     허리 높이는 search_pose 와 같다 (낮추지 않는다). yaw 만 side 로 맞춘다.
     """
     task = Task(f'pose_before_base_movement({side})')
@@ -224,7 +224,7 @@ def pose_before_base_movement(side: str) -> Task:
         torso=(*SEARCH_TORSO_HEIGHT, _torso_yaw_deg(side)),   # 높이 = search_pose, yaw = side
         right_arm=[-8.030944, -85.718373, 30.622439, -119.996443, 3.002524, 34.710418, 68.873201],
         left_arm=[-37.023491, 61.226480, -44.046256, -95.222313, -16.824243, 35.951221, -84.381812],
-        joint_motion=(5.0, 2.0, 3.0),
+        joint_motion=(1.5, 2.0, 3.0),
     )
     return task.build()
 
@@ -263,10 +263,12 @@ def search_switch_pose() -> Task:
     )
     return task.build()
 
-def head_pitch_pose(pitch_deg: float, joint_motion: Sequence[float] = (1.5, 1.5, 1.5)) -> Task:
+def head_pitch_pose(pitch_deg: float, joint_motion: Sequence[float] = (0.1, 1.5, 1.5)) -> Task:
     """머리를 pitch 절대각(deg, + = 숙임)으로 맞춘다. yaw(head_0)는 0.
 
     joint_motion: [최소 시간 s, 속도, 가속도]. 모든 머리 이동이 이 기본값을 쓴다.
+    최소 시간은 0.1 s 로 두어 이동 시간이 속도/가속도로 정해지게 한다
+    (control 상한: 속도 3.14 rad/s, 가속도 task_head_joint_acceleration_limit 1.5 rad/s²).
     각도 값은 settings.yaml head_pitch_deg.move /
     stations.<장비>.points.<지점>.head_pitch_deg.
     """
@@ -629,10 +631,12 @@ def _station_gripper_open(station: str) -> Optional[float]:
     """settings.yaml stations.<station>.place.gripper_open (없으면 None = 끝까지 열기)."""
     return _load_station(station)['place'].get('gripper_open')
 
-# 집기 접근·접촉 / 상승 TCP 움직임 [최소 시간 s, 선속도 m/s, 각속도 rad/s, 가속도 비율].
-# door_switch 장비(ZS) 놓기도 이 값을 쓴다 (ZS 집기에서 확인된 값).
+# 집기 접근·접촉 / 상승 TCP 움직임 [최소 시간 s, 선속도 m/s, 각속도 rad/s, 가속도 비율 (최대 1.0)].
+# door_switch 장비(ZS) 놓기 접근도 이 값을 쓴다 (ZS 집기에서 확인된 값).
 PICK_APPROACH_MOTION = (1.5, 1.0, 1.0, 1.0)
-PICK_LIFT_MOTION = (1.0, 1.0, 1.0, 1.0)
+PICK_LIFT_MOTION = (0.5, 2.0, 2.0, 1.0)
+# door_switch 장비(ZS) 놓은 뒤 상승: 집기 상승을 빠르게 바꾼 뒤에도 이전 값 그대로 둔다.
+DOOR_SWITCH_PLACE_LIFT_MOTION = (1.0, 1.0, 1.0, 1.0)
 
 def pick_up_object_in_place(
     object_id: str,
@@ -666,7 +670,7 @@ def put_down_object_in_place(
     arm: str,
     camera_source: Optional[str] = None,
     approach_motion: Sequence[float] = (3.0, 1.0, 1.0, 1.0),
-    lift_motion: Sequence[float] = (3.0, 1.0, 1.0, 1.0),
+    lift_motion: Sequence[float] = (0.5, 2.0, 2.0, 1.0),
     gripper_open: Optional[float] = None,
 ) -> RunnableTaskDefinition:
     """base 이동 없이 현재 자세에서 손목 카메라로 태그를 보고 접근·접촉 -> 놓기 -> 상승.
@@ -772,7 +776,7 @@ CLOSE_DOOR_BASE_MOVE = (-0.15, -0.05)       # 문 닫기 중 (손 뒤로 뺀 뒤
 def close_door(
     station: str = 'ZS',
     hand_motion: Sequence[float] = (2.0, 0.1, 0.3, 0.5),
-    torso_left_arm_motion: Sequence[float] = (3.0, 1.0, 1.0),
+    torso_left_arm_motion: Sequence[float] = (1.5, 2.0, 3.0),
 ) -> RunnableTaskDefinition:
     """스위치를 누른 뒤(search_switch_pose): 닫기 손잡이로 손을 옮겨 잡고 원호로 닫은 뒤 놓는다.
 
@@ -910,7 +914,7 @@ def _pick_or_place(
         task.extend(pick_up_object_in_place(tag, arm=TRANSFER_ARM, gripper_open=gripper_open))
     else:
         motion = (
-            {'approach_motion': PICK_APPROACH_MOTION, 'lift_motion': PICK_LIFT_MOTION}
+            {'approach_motion': PICK_APPROACH_MOTION, 'lift_motion': DOOR_SWITCH_PLACE_LIFT_MOTION}
             if place_motion_like_pick else {}
         )
         task.extend(put_down_object_in_place(
@@ -1102,7 +1106,7 @@ def transfer_demo_no_door_open(*, start_pose: bool = True) -> RunnableTaskDefini
     task.whole_body_joint_absolute(
         torso=(*SEARCH_TORSO_HEIGHT, _torso_yaw_deg('front')),
         right_arm=right_arm, left_arm=left_arm,
-        joint_motion=(5.0, 2.0, 3.0),
+        joint_motion=(1.5, 2.0, 3.0),
     )
     _move_base(task, place_x - b[0], place_y - b[1])
     task.extend(place_object('ZS', set_pose=False))
@@ -1119,12 +1123,15 @@ def transfer_demo_no_door_open(*, start_pose: bool = True) -> RunnableTaskDefini
 
 # full_demo: 로봇이 시작하는 장비 (그 장비의 집기/놓기 지점에 서 있다고 본다).
 FULL_DEMO_START_STATION = 'LH2'
+# full_demo: 흔들기(인사) 전에 고개를 드는 머리 pitch 절대각 (deg, + = 숙임, 0 = 정면).
+FULL_DEMO_WAVE_HEAD_PITCH_DEG = 2.0
 
 def full_demo() -> RunnableTaskDefinition:
-    """LH2 에서 허리 왼쪽(벽 방향)으로 돌려 양팔 흔들기(인사) -> LH1_1 로 이동 (허리 front + LH1 높이)
+    """LH2 에서 고개 들기 -> 허리 왼쪽(벽 방향)으로 돌려 양팔 흔들기(인사) -> LH1_1 로 이동 (허리 front + LH1 높이)
     -> transfer_demo_no_door_open. 로봇은 FULL_DEMO_START_STATION (LH2) 집기/놓기 지점에서 빈손으로 시작한다.
     """
     task = Task('full_demo')
+    task.extend(head_pitch_pose(FULL_DEMO_WAVE_HEAD_PITCH_DEG))   # 고개 들기 (흔드는 동안 유지)
     task.extend(wave_both_arms(torso_yaw_deg=_torso_yaw_deg('left')))
     # LH2 -> LH1_1: 출발 전에 LH1_1 파지 준비 자세(허리 front + LH1 yaml 높이 + 팔)로 돌고 이동한다
     task.extend(go_to(FULL_DEMO_START_STATION, 'LH1_1'))
@@ -1200,8 +1207,8 @@ def wave_both_arms(count: int = 3, torso_yaw_deg: float = 0.0) -> RunnableTaskDe
     }
     # 관절 이동 설정: [최소 시간 s, 속도 rad/s, 가속도 rad/s^2]
     # 속도는 관절 모델 한계(2.09 rad/s), 가속도는 토르소 한계 5 rad/s^2 를 넘으면 거부된다.
-    approach_motion = (4.0, 1.0, 1.0)
-    swing_motion = (1.5, 1.0, 2.0)
+    approach_motion = (2.0, 1.0, 1.0)
+    swing_motion = (1.5, 2.0, 3.0)
     # 그리퍼를 닫은 뒤 완료로 보기까지 기다리는 시간(s). 물체를 잡지 않으므로 짧게 둔다.
     # 닫기(약 1 s) + 이 값이 스윙 시간보다 짧아야 다음 펴기가 기다리지 않는다.
     gripper_settle_sec = 0.3

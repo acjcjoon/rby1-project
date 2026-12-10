@@ -50,9 +50,13 @@ def _at(station, arm, in_place):
     task.extend(task_source.align_base_to_tag(tag, arm=arm))
     config = task_commands._load_station(station)
     gripper_open = config['place'].get('gripper_open')
-    # door_switch 장비(ZS)는 놓기도 집기와 같은 속도로 움직인다
+    # door_switch 장비(ZS)는 놓기 접근도 집기와 같은 속도, 놓은 뒤 상승은 DOOR_SWITCH_PLACE_LIFT_MOTION
+    lift = (
+        task_source.DOOR_SWITCH_PLACE_LIFT_MOTION
+        if in_place is task_source.put_down_object_in_place else task_source.PICK_LIFT_MOTION
+    )
     motion = (
-        {'approach_motion': task_source.PICK_APPROACH_MOTION, 'lift_motion': task_source.PICK_LIFT_MOTION}
+        {'approach_motion': task_source.PICK_APPROACH_MOTION, 'lift_motion': lift}
         if config['kind'] == 'door_switch' else {}
     )
     task.extend(in_place(tag, arm=arm, gripper_open=gripper_open, **motion))
