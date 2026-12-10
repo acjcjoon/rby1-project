@@ -25,23 +25,23 @@ stations:
       1: # 'LH1_1'
         kind: plain
         points: {place: {position: [0.0, 0.0], side: front, head_pitch_deg: 52}}
-        place: {point: place, tag: tag_11, offset: [-0.0506, 0.0626, -0.006]}
+        place: {point: place, tag: tag_11, offset: [-0.0506, 0.0626, -0.005]}
       2: # 'LH1_2'
         kind: plain
         points: {place: {position: [0.0, -0.250], side: front, head_pitch_deg: 52}}
-        place: {point: place, tag: tag_12, offset: [-0.0506, 0.0626, -0.006]}
+        place: {point: place, tag: tag_12, offset: [-0.0506, 0.0630, -0.005]}
       3:
         enabled: false
         kind: plain
         points: {place: {position: [0.0, 0.0], side: front, head_pitch_deg: 50}}
-        place: {point: place, tag: tag_3, offset: [-0.0506, 0.0626, -0.006]}  # tag_n
+        place: {point: place, tag: tag_3, offset: [-0.0506, 0.0626, -0.005]}  # tag_n
   LH2:
     kind: plain
-    points: {place: {position: [-0.2880, -0.4910] , side: right, head_pitch_deg: 52}}
+    points: {place: {position: [-0.4380, -0.5410] , side: right, head_pitch_deg: 55}}
     place:
       point: place
       tag: tag_4
-      offset: [-0.0509, 0.0628, -0.006] 
+      offset: [-0.0500, 0.0624, -0.005]
       # grip_pose.torso_height: 파지 준비 자세 허리 높이 torso_0~4 (deg). 기본 높이 (허리 끝 z 1.147 m), yaw 는 side (right)
       grip_pose:
         torso_height: [0.058956, 39.346066, -78.884882, 39.102191, 0.031110]
@@ -55,7 +55,7 @@ stations:
     place:
       point: place  
       tag: tag_8
-      offset: [-0.0787, +0.0894, -0.0105]   
+      offset: [-0.0782, +0.0894, -0.010]   
       # grip_pose (선택): 이 장비 place 지점에서 쓰는 파지 준비 자세 팔 관절 (deg). 없는 팔은 기본 자세.
       #   place 지점으로 들어갈 때(허리 회전) + 집기/놓기 뒤 자세에 쓴다. ZS: 왼손을 위로 올린 자세
       grip_pose:
@@ -98,7 +98,7 @@ stations:
             max_tilt_deg: 20.0
             # close_offset_deg: 계산된 개방각에서 이만큼 덜 닫는다 (예: 100° 계산 + 6 -> 94° 만 닫음).
             #   원호는 실제 문 자세에서 시작하고 회전량만 줄어든다. 범위 검사(close_range_deg)는 계산된 개방각에 한다.
-            close_offset_deg: 0.0
+            close_offset_deg: -1.5
       # button_offset_in_tag: 태그 -> 스위치 버튼 중심 [x, y] m (태그 축). 2026-11-27 Measurements: tag_33 (버튼) in tag_7 frame xy = [-0.1036, 0.0092]
       switch: {tag: tag_7, button_offset_in_tag: [-0.1041, 0.0112], approach_standoff_m: 0.09, press_depth_m: 0.02}  # 접근: 태그 z 0.08 m, 누름: 거기서 벽 쪽으로 press_depth_m
   # 아래는 실제 위치/태그 보정 전의 자리표시자 (enabled: false 동안 사용 불가).

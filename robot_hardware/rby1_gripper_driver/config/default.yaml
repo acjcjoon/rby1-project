@@ -22,7 +22,7 @@
 
     # Values match the upstream SDK gripper example. Validate them on your
     # hardware before carrying payloads.
-    position_torque_limit: 5.0
+    position_torque_limit: 3.0
     homing_torque: 0.1
 
     # Real-only direction setting. Normalized semantics are 0.0=open and

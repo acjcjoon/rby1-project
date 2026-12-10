@@ -189,7 +189,7 @@ def object_gripping_initial_pose(
     if arms_only:
         side = None
     if joint_motion is None:
-        joint_motion = (1.0, 2.0, 3.0) if side is None else (1.5, 2.0, 3.0)
+        joint_motion = (1.0, 2.0, 3.0) if side is None else (3.0, 2.0, 3.0)
 
     # 이름: object_gripping_initial_pose / (front) / (ZS) / (front,ZS)  — Scenario 등록 키와 같아야 한다
     args = [a for a in (torso, station) if a is not None]
@@ -224,7 +224,7 @@ def pose_before_base_movement(side: str) -> Task:
         torso=(*SEARCH_TORSO_HEIGHT, _torso_yaw_deg(side)),   # 높이 = search_pose, yaw = side
         right_arm=[-8.030944, -85.718373, 30.622439, -119.996443, 3.002524, 34.710418, 68.873201],
         left_arm=[-37.023491, 61.226480, -44.046256, -95.222313, -16.824243, 35.951221, -84.381812],
-        joint_motion=(1.5, 2.0, 3.0),
+        joint_motion=(3.0, 2.0, 3.0),
     )
     return task.build()
 
@@ -259,7 +259,7 @@ def search_switch_pose() -> Task:
         #right_arm = [-32.177210, -57.932216, 44.146889, -91.228664, -64.357215, -9.066141, -33.238335],        
         right_arm = [-38.498487, -66.661123, 35.588524, -101.455586, -75.309961, 4.683911, -36.873633],
         left_arm=[-76.866443, 81.034068, -70.989084, -100.664570, 14.061182, 38.652539, -85.196777],
-        joint_motion=(5.0, 1.0, 1.0), #(2.5, 1.0, 1.0)
+        joint_motion=(3.0, 1.0, 1.0), #(2.5, 1.0, 1.0)
     )
     return task.build()
 
@@ -412,7 +412,7 @@ def _handle_orientation(station: str, target: dict) -> Optional[tuple]:
 def move_hand_to_door_handle(
     station: str = 'ZS',
     action: str = 'open',
-    tcp_motion: Sequence[float] = (3.0, 0.1, 0.3, 0.5), #(1.5, 0.2, 0.6, 0.5)
+    tcp_motion: Sequence[float] = (1.5, 0.2, 0.6, 0.5), #(1.5, 0.2, 0.6, 0.5)
     *,
     z_first: bool = False,
 ) -> RunnableTaskDefinition:
@@ -576,7 +576,7 @@ def _door_close_step(
 
 def grasp_and_close_door(
     station: str = 'ZS',
-    path_motion: Sequence[float] = (10.0, 0.05, 0.3),
+    path_motion: Sequence[float] = (8.0, 0.08, 0.3),
 ) -> RunnableTaskDefinition:
     """close 손잡이로 손 이동 -> 개방각 측정·검사 -> 잡기 -> 그 개방각만큼 경첩 중심 원호로 닫기.
 
@@ -776,7 +776,7 @@ CLOSE_DOOR_BASE_MOVE = (-0.15, -0.05)       # 문 닫기 중 (손 뒤로 뺀 뒤
 def close_door(
     station: str = 'ZS',
     hand_motion: Sequence[float] = (2.0, 0.1, 0.3, 0.5),
-    torso_left_arm_motion: Sequence[float] = (1.5, 2.0, 3.0),
+    torso_left_arm_motion: Sequence[float] = (3.0, 2.0, 3.0),
 ) -> RunnableTaskDefinition:
     """스위치를 누른 뒤(search_switch_pose): 닫기 손잡이로 손을 옮겨 잡고 원호로 닫은 뒤 놓는다.
 
@@ -1133,7 +1133,7 @@ def transfer_demo_no_door_open(*, start_pose: bool = True) -> RunnableTaskDefini
     task.whole_body_joint_absolute(
         torso=(*SEARCH_TORSO_HEIGHT, _torso_yaw_deg('front')),
         right_arm=right_arm, left_arm=left_arm,
-        joint_motion=(1.5, 2.0, 3.0),
+        joint_motion=(3.0, 2.0, 3.0),
     )
     _move_base(task, place_x - b[0], place_y - b[1])
     task.extend(place_object('ZS', set_pose=False))
