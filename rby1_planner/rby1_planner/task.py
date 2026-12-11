@@ -1153,17 +1153,26 @@ FULL_DEMO_START_STATION = 'LH2'
 # full_demo: 흔들기(인사) 전에 고개를 드는 머리 pitch 절대각 (deg, + = 숙임, 0 = 정면).
 FULL_DEMO_WAVE_HEAD_PITCH_DEG = 2.0
 
-def full_demo() -> RunnableTaskDefinition:
-    """LH2 에서 고개 들기 -> 허리 왼쪽(벽 방향)으로 돌려 양팔 흔들기(인사) -> LH1_1 로 이동 (허리 front + LH1 높이)
-    -> transfer_demo_no_door_open. 로봇은 FULL_DEMO_START_STATION (LH2) 집기/놓기 지점에서 빈손으로 시작한다.
-    """
-    task = Task('full_demo')
+def _full_demo_wave() -> Task:
+    """full_demo 의 인사: 고개 들기 -> 허리 왼쪽(벽 방향)으로 돌려 양팔 흔들기 (wave_both_arms 기본 횟수)."""
+    task = Task('full_demo_wave')
     task.extend(head_pitch_pose(FULL_DEMO_WAVE_HEAD_PITCH_DEG))   # 고개 들기 (흔드는 동안 유지)
     task.extend(wave_both_arms(torso_yaw_deg=_torso_yaw_deg('left')))
+    return task
+
+def full_demo() -> RunnableTaskDefinition:
+    """LH2 에서 인사 (고개 들기 + 양팔 흔들기) -> LH1_1 로 이동 (허리 front + LH1 높이)
+    -> transfer_demo_no_door_open (LH2 에 놓고 끝) -> 다시 인사.
+    로봇은 FULL_DEMO_START_STATION (LH2) 집기/놓기 지점에서 빈손으로 시작한다.
+    """
+    task = Task('full_demo')
+    task.extend(_full_demo_wave())
     # LH2 -> LH1_1: 출발 전에 LH1_1 파지 준비 자세(허리 front + LH1 yaml 높이 + 팔)로 돌고 이동한다
     task.extend(go_to(FULL_DEMO_START_STATION, 'LH1_1'))
     # 자세는 위 이동에서 이미 잡았으므로 데모의 시작 자세는 건너뛴다
     task.extend(transfer_demo_no_door_open(start_pose=False))
+    # LH2 에 놓은 뒤 (빈손, 처음과 같은 자리) 마지막 인사
+    task.extend(_full_demo_wave())
     return task.build()
 
 def impedance_demo_joint() -> Task:
@@ -1205,7 +1214,7 @@ def impedance_demo_press() -> Task:
     return task.build()
 
 # 양팔 흔들기 (인사)
-def wave_both_arms(count: int = 3, torso_yaw_deg: float = 0.0) -> RunnableTaskDefinition:
+def wave_both_arms(count: int = 2, torso_yaw_deg: float = 0.0) -> RunnableTaskDefinition:
     """그리퍼를 닫고 정면을 본 채 양팔을 든 뒤 ``count`` 번 왼쪽-오른쪽으로 흔든다.
 
     왼쪽 스윙 동안 몸이 일어서며 그리퍼를 펴고, 오른쪽 스윙 동안 ready_pose 높이로
